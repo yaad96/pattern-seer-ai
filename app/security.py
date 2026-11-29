@@ -296,13 +296,16 @@ class SecurityMiddleware:
     @staticmethod
     async def _send_closed(send: Send, path: str) -> None:
         """The site is closed: a plain 404 with an empty body for pages (the browser shows its own "can't be found"
-        screen), and FastAPI's own 404 JSON for the API and files. no-store, so nothing is remembered once reopened."""
+        screen), and FastAPI's own 404 JSON for the API and files. no-store, so nothing is remembered once reopened.
+        The empty page is typed as HTML (2026-11-29): untyped, with nosniff, iPhone Safari offered to download it
+        as a file named after the page ("Do you want to download "login"?"); typed, it shows a blank page, and Chrome
+        still shows its own 404 screen for an empty error page."""
         if path.startswith(API_PREFIXES):
             body = json.dumps({"detail": CLOSED_DETAIL}, separators=(",", ":")).encode()  # byte for byte FastAPI's
             headers = [(b"content-type", b"application/json")]
         else:
             body = b""
-            headers = []
+            headers = [(b"content-type", b"text/html; charset=utf-8")]
         headers += [(b"content-length", str(len(body)).encode()), (b"cache-control", b"no-store")]
         await send({"type": "http.response.start", "status": CLOSED_STATUS, "headers": headers + SECURITY_HEADERS})
         await send({"type": "http.response.body", "body": body})

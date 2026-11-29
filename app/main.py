@@ -1622,7 +1622,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def login(username: str = Form(""), password: str = Form(""), next: str = Form("/")) -> Response:
         role = credentials_role(settings, username, password, tuple(logins.values())) if settings.app_password else None
         if role and role != "full" and site.closed:  # closed on the dashboard: only the studio login may sign in
-            return Response(status_code=CLOSED_STATUS, headers={"Cache-Control": "no-store"})
+            # an empty page typed as HTML, like the other closed pages (security.py): untyped, iPhone Safari offered
+            # to download it as a file named "login"
+            return Response(status_code=CLOSED_STATUS, headers={"Cache-Control": "no-store"}, media_type="text/html")
         if role:
             # the demo login goes to the demo page and a client login to its own page, whatever page they came from
             # (a client login keeps the #tab when it came from its page); the studio login goes back where it was
