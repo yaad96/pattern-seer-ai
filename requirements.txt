@@ -11,3 +11,8 @@ vtracer==0.6.15
 svgelements==1.9.6
 openai==3.41.0
 anthropic==2.3.0
+# the Naam-Nambar Tool (app/naamnumbertool/): names and numbers shaped into outlines, and player lists read from Excel
+uharfbuzz==0.57.0
+openpyxl==3.1.5
+pikepdf==10.18.3  # the Naam-Nambar Tool: a designer's PDF panel copied into the print PDF as it is
+pypdfium2==5.15.2  # ...and drawn, for the preview and for EPS

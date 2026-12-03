@@ -362,6 +362,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 log.exception("sync: the report could not be sent")
             await asyncio.sleep(max(1, settings.sync_minutes) * 60)
 
+    on_start: list = []  # what a part added further down (the Naam-Nambar Tool) does when the server starts
+
     @asynccontextmanager
     async def lifespan(_: FastAPI):
         # one server per output folder: a second one (e.g. ./run.sh while one runs) stops here, before it marks the
@@ -397,6 +399,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         fixed = manager.recover_interrupted()
         if fixed:
             log.info("marked %d interrupted job(s) as failed", fixed)
+        for begin in on_start:  # only now, with the output folder held: never while the app is merely being built
+            try:
+                begin()
+            except Exception:
+                log.exception("a start-up step failed (the rest of the app starts)")
         syncer = asyncio.create_task(sync_loop(), name="sync") if sync_status["enabled"] else None
         sheet_sender = asyncio.create_task(sheet.run(), name="sheet")
         log.info("sheet: %s (%d row(s) waiting)", "sending to the Google Sheet" if sheet.enabled
@@ -613,6 +620,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     # -- API -------------------------------------------------------------------
 
+    features = {"naam_nambar": False}  # set once its routes are added (below, after the job routes)
+
     @app.get("/api/health")
     async def health() -> dict:
         return {"status": "ok", "version": __version__}
@@ -646,6 +655,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "print_dpi": settings.print_dpi,
             "login_enabled": bool(settings.app_password),
             "panels_page": settings.panels_page,  # the studio page links to /panels only when it is served
+            "naam_nambar": features["naam_nambar"],  # the demo page shows the Naam-Nambar Tool...
+            "naam_nambar_clients": features["naam_nambar"] and settings.naam_nambar_clients,  # ...the client pages too
             "site_closed": site.closed,  # the studio pages show a reminder banner while the site is closed
             "catalog": catalog.as_dict(),
             "defaults": {
@@ -1609,6 +1620,20 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             )
 
     add_job_routes("/api/jobs", "/files", manager, store)
+
+    # The Naam-Nambar Tool (app/naamnumbertool/): a team's player list turned into a print-ready roll layout. Only when the
+    # setting is on; whatever goes wrong with it (a package missing on this machine), the rest of the app starts.
+    if settings.naam_nambar:
+        try:
+            from app.naamnumbertool.routes import add_naam_routes
+
+            on_start.append(add_naam_routes(app, settings=settings, manager=manager, store=store, clients=clients,
+                                            is_demo=is_demo, is_partner=is_partner, client_login=client_login,
+                                            cpu=manager._cpu_sem))
+            features["naam_nambar"] = True
+            log.info("naam-nambar: the Naam-Nambar Tool is on")
+        except Exception:
+            log.exception("naam-nambar: the Naam-Nambar Tool is off, it could not be started")
 
     # -- login -----------------------------------------------------------------
 

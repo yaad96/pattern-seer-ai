@@ -228,15 +228,33 @@ async function boot() {
           design.continueFrom(job);
         },
       }) : null;
-      tabs = board
-        ? initTabs((name) => {
+      // The Naam-Nambar Tool (naamnumbertool.js; app/naamnumbertool/ on the server): a team's player list turned into a print-ready roll
+      // layout. Only where the server has it on (/api/config naam_nambar) and the page has its own jobs. For now that
+      // is the demo page alone; a client's page gets it only when the server also says naam_nambar_clients (the
+      // owner, 2026-12-02). Its script is loaded when the tab is first opened.
+      const NAAM = Boolean(config.naam_nambar) && OWN_HISTORY && (!CLIENT || Boolean(config.naam_nambar_clients));
+      if (NAAM) document.documentElement.classList.add('has-naam');
+      let naamTab = null;
+      const showNaam = () => {
+        if (!naamTab) {
+          naamTab = import('./naamnumbertool.js').then((m) => m.initNaam(document.getElementById('panel-naam'),
+            { page: CLIENT ? `client:${CLIENT}` : 'demo', keyPrefix: KEY }));
+          naamTab.catch((err) => {
+            naamTab = null; // tried again the next time the tab is opened
+            replace(document.getElementById('panel-naam'), callout('error', err.message));
+          });
+        }
+        naamTab.then((tab) => tab.activate()).catch(() => {});
+      };
+      const names = ['recreate', 'design', ...(historyTab ? ['history'] : []), ...(NAAM ? ['naam'] : []), ...(board ? ['tokens'] : [])];
+      tabs = initTabs((name) => {
+        if (board) {
           if (name === 'tokens') board.activate();
           else board.deactivate();
-          if (name === 'history') historyTab.activate();
-        }, ['recreate', 'design', 'history', 'tokens'])
-        : historyTab
-          ? initTabs((name) => { if (name === 'history') historyTab.activate(); }, ['recreate', 'design', 'history'])
-          : initTabs(() => {}, ['recreate', 'design']);
+        }
+        if (name === 'history' && historyTab) historyTab.activate();
+        if (name === 'naam') showNaam();
+      }, names);
       wireGlobalInput(tabs, recreate, design);
       bootEl.remove();
     } catch (err) {

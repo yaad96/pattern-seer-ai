@@ -1,0 +1,166 @@
+/* The Naam-Nambar Tool's own styles (static/js/naamnumbertool.js adds this file to the page the first time the
+   tab is opened). The rule that shows or hides the tab itself is in app.css, which every page has. */
+
+/* ---------- The Naam-Nambar Tool (naamnumbertool.js): a player list turned into a print-ready roll layout ---------- */
+.naam-layout { display: grid; grid-template-columns: minmax(360px, 500px) minmax(0, 1fr); gap: 24px; align-items: start; }
+.naam-form, .naam-side { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+/* the preview stays in view while the long form scrolls; it scrolls by itself when it is taller than the window */
+.naam-side { position: sticky; top: calc(var(--header-h) + 16px); max-height: calc(100vh - var(--header-h) - 32px); overflow-y: auto; }
+.naam-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+/* before "Finalize Panel": the design's card takes the room and the earlier orders stand beside it */
+.naam-layout.is-choosing { grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); }
+/* a design's panels as one framed picture: front and back side by side, the sleeve under them. The frame is what
+   keeps one design apart from the next (the owner, 2026-12-02) */
+.naam-set {
+  display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 8px;
+  border: 1.5px solid var(--border-strong); border-radius: var(--radius); background: var(--surface-2);
+}
+.naam-set-cell {
+  display: grid; place-items: center; overflow: hidden; aspect-ratio: 25 / 34;
+  border-radius: 4px; background: var(--surface-3); color: var(--text-3);
+}
+.naam-set-cell.is-sleeve { grid-column: 1 / -1; justify-self: center; width: 64%; aspect-ratio: 24 / 14; }
+.naam-set-cell img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.naam-jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; max-height: 640px; overflow: auto; padding: 4px; }
+.naam-job {
+  display: flex; flex-direction: column; gap: 8px; padding: 0; text-align: left; cursor: pointer;
+  border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px;
+}
+.naam-job:hover .naam-set { border-color: var(--accent-border); }
+.naam-job.is-on { color: var(--accent-text); font-weight: 600; }
+.naam-job.is-on .naam-set { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
+.naam-job:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius); }
+.naam-finalize { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 4px; }
+.naam-finalize .hint { flex: 1; min-width: 220px; margin: 0; }
+.naam-final { display: grid; grid-template-columns: minmax(130px, 190px) minmax(0, 1fr); gap: 16px; align-items: center; }
+.naam-final-text { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
+.naam-final-text .badge { max-width: 100%; height: auto; padding-block: 3px; white-space: normal; text-align: left; line-height: 1.35; }
+.naam-uploads-row { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); gap: 16px; align-items: start; }
+.naam-up-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.naam-uploads { display: flex; flex-direction: column; gap: 10px; }
+.naam-up { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
+.naam-up-thumb {
+  display: grid; place-items: center; flex: none; width: 48px; height: 62px; overflow: hidden;
+  border-radius: 6px; background: var(--surface-3); color: var(--text-3);
+}
+.naam-up-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.naam-up-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.naam-up-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* the names' card and the numbers' card: each has its own colour along the top, behind its header, on its step and in
+   the sample at the header's right end, so that the two are told apart at a glance (the owner, 2026-12-02) */
+.naam-card-name { --naam-tone: var(--accent); --naam-tone-soft: var(--accent-soft); --naam-tone-on: var(--accent-contrast); }
+.naam-card-number { --naam-tone: var(--guess); --naam-tone-soft: rgba(124, 92, 214, 0.13); --naam-tone-on: var(--surface); }
+.naam-card-name, .naam-card-number { border-top: 4px solid var(--naam-tone); }
+.naam-card-name > .card-header, .naam-card-number > .card-header { background: var(--naam-tone-soft); }
+.naam-card-name .step, .naam-card-number .step { background: var(--naam-tone); color: var(--naam-tone-on); }
+.naam-tag {
+  padding: 2px 10px; border-radius: 6px; background: var(--naam-tone); color: var(--naam-tone-on);
+  font-size: 13px; font-weight: 800; letter-spacing: 0.08em; line-height: 1.4;
+}
+/* the mock jersey: one back of the order, on which the name and the number are dragged into place */
+.naam-stage-tag { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; margin: 0; font-size: 13px; color: var(--text-2); }
+.naam-stage-tag:empty { display: none; }
+.naam-stage {
+  display: grid; place-items: center; padding: 14px;
+  border: 1px dashed var(--border-strong); border-radius: var(--radius); background: var(--surface-2);
+}
+.naam-stage-svg {
+  display: block; width: 100%; max-width: 380px; height: auto; overflow: visible;
+  box-shadow: var(--shadow-2); background: var(--surface-3); user-select: none; -webkit-user-select: none;
+}
+.naam-stage-outline { fill: none; stroke: rgba(0, 0, 0, 0.45); stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.naam-stage-neck { fill: none; stroke: rgba(0, 0, 0, 0.6); stroke-width: 1.5px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
+.naam-stage-neck.is-under { stroke: rgba(255, 255, 255, 0.8); stroke-width: 3.5px; stroke-dasharray: none; }
+.naam-drag { touch-action: none; }
+.naam-drag-frame {
+  fill: transparent; stroke: #1d4ed8; stroke-width: 1.5px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke;
+  pointer-events: all; cursor: grab;
+}
+.naam-drag-frame.is-under { fill: none; stroke: rgba(255, 255, 255, 0.9); stroke-width: 3.5px; stroke-dasharray: none; pointer-events: none; }
+.naam-drag:hover .naam-drag-frame:not(.is-under), .naam-drag.is-dragging .naam-drag-frame:not(.is-under) { stroke-width: 2.5px; }
+.naam-drag.is-dragging .naam-drag-frame { cursor: grabbing; }
+.naam-drag-corner { fill: #ffffff; stroke: #1d4ed8; stroke-width: 1.5px; vector-effect: non-scaling-stroke; }
+.naam-drag-corner.is-tl, .naam-drag-corner.is-br { cursor: nwse-resize; }
+.naam-drag-corner.is-tr, .naam-drag-corner.is-bl { cursor: nesw-resize; }
+.naam-drag-corner:hover { fill: #dbe6ff; }
+.naam-drag-guides line { display: none; stroke: #1d4ed8; stroke-width: 1px; stroke-dasharray: 2 5; vector-effect: non-scaling-stroke; pointer-events: none; }
+.naam-drag.is-resizing .naam-drag-guides line { display: inline; }
+/* the exact values under the mock jersey: a row for the names, one for the numbers */
+.naam-place { width: calc(100% + 16px); table-layout: fixed; border-collapse: separate; border-spacing: 8px 6px; margin: -6px -8px; font-size: 13px; }
+.naam-place thead th { font-weight: 600; text-align: left; vertical-align: bottom; color: var(--text); }
+.naam-place tbody th { font-weight: 700; text-align: left; color: var(--text); }
+.naam-place tr > :first-child { width: 72px; }
+.naam-paste { min-height: 96px; font-family: var(--font-mono); font-size: 12.5px; white-space: pre; overflow: auto; }
+.naam-table-wrap { max-height: 420px; overflow: auto; }
+.naam-table-wrap:empty { display: none; }
+.naam-table th { position: sticky; top: 0; z-index: 1; background: var(--surface); }
+/* narrow enough for the form's column with the tick, the row's number and the cross beside the five fields */
+.naam-table th, .naam-table td { padding: 3px 3px; vertical-align: middle; }
+.naam-cell { width: 100%; min-height: 30px; min-width: 40px; padding: 4px 5px; font-size: 13px; }
+.naam-cell-name { min-width: 104px; }
+.naam-cell-sl { width: 40px; }
+.naam-cell-number { width: 50px; }
+.naam-cell-size, .naam-cell-sleeve { width: 56px; }
+.naam-rowno { width: 20px; color: var(--text-3); }
+/* the tick that says a player is printed; a player without it is greyed, all but the tick itself */
+.naam-pick { width: 22px; text-align: center; }
+.naam-pick input { width: 16px; height: 16px; margin: 0; vertical-align: middle; accent-color: var(--accent); cursor: pointer; }
+.naam-table tr.is-off > td:not(.naam-pick) { opacity: 0.4; }
+.naam-picknote { font-weight: 600; color: var(--accent-text); }
+.naam-table tr.is-error > td { background: var(--danger-soft); }
+.naam-table tr.is-warning > td { background: var(--warning-soft); }
+.naam-colour {
+  width: 100%; height: 36px; padding: 2px; cursor: pointer;
+  border: 1px solid var(--border-strong); border-radius: var(--radius-s); background: var(--surface);
+}
+.naam-status { min-height: 1em; }
+.naam-stats { display: flex; flex-wrap: wrap; gap: 6px 18px; font-size: 13px; }
+.naam-stat { display: inline-flex; align-items: baseline; gap: 6px; }
+.naam-stat-label { color: var(--text-3); }
+.naam-problems { display: flex; flex-direction: column; gap: 10px; }
+.naam-problems:empty { display: none; }
+.naam-problems-head { margin: 0 0 6px; font-weight: 600; }
+.naam-problem-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: 13px; }
+.naam-problem-list li { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.naam-problem-name { font-weight: 600; }
+.naam-problem-value { font-family: var(--font-mono); font-size: 12px; color: var(--text-2); }
+.naam-suggest { min-height: 0; padding: 1px 9px; font-size: 12.5px; } /* "Did you mean XL?", in the problem's own line */
+/* the pages scroll in their own box, so the button above them and the orders below stay within reach */
+.naam-pages {
+  display: flex; flex-direction: column; gap: 16px; padding: 12px; overflow: auto; max-height: min(64vh, 900px);
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-2);
+}
+.naam-sheet { width: 100%; max-width: 640px; margin: 0 auto; }
+.naam-pages.is-zoomed .naam-sheet { width: 1400px; max-width: none; }
+.naam-page { display: block; width: 100%; height: auto; box-shadow: var(--shadow-1); }
+.naam-sheet figcaption { margin-top: 6px; text-align: center; }
+.naam-paper { fill: #f7f8fa; }
+.naam-outline { fill: none; stroke: rgba(0, 0, 0, 0.35); stroke-width: 0.06px; }
+.naam-noart { fill: #d9dde4; }
+.naam-label { fill: #333; font-family: var(--font-sans); font-weight: 600; }
+/* "Print file format:", the two boxes, then the button, in one row */
+.naam-make { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.naam-make-label { font-weight: 600; }
+.naam-orders { display: flex; flex-direction: column; gap: 10px; }
+.naam-order { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--border); border-radius: var(--radius); }
+.naam-order-main { flex: 1; min-width: 200px; display: flex; flex-direction: column; gap: 2px; }
+.naam-order-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.naam-order-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; } /* three buttons and the bin don't fit the narrow box in one row */
+.modal.naam-chart-dialog { width: min(700px, calc(100vw - 32px)); }
+/* the uploads box: each panel picture on its way to the server, at the bottom right above the downloads box and the
+   jobs box, whose parts' styles (.downloads-*, app.css) it uses */
+.naam-uploadbox {
+  position: fixed; right: 16px; bottom: calc(16px + var(--downloads-h, 0px) + var(--jobs-h, 0px)); z-index: 192;
+  display: flex; flex-direction: column; width: min(380px, calc(100vw - 32px));
+  border: 1px solid var(--accent); border-radius: var(--radius-l); background: var(--surface); color: var(--text);
+  box-shadow: var(--shadow-3); font-size: 13.5px; text-align: left;
+}
+.naam-uploadbox[hidden] { display: none; }
+.naam-uploadbox .downloads-head { border-radius: var(--radius-l) var(--radius-l) 0 0; background: var(--accent-soft); color: var(--accent-text); font-size: 14px; }
+.naam-uploadbox .downloads-head .spinner { color: var(--accent); }
+.naam-uploadbox .downloads-status { color: var(--text); }
+.naam-uploadbox .downloads-item.is-failed .downloads-status { color: var(--danger); }
+@media (max-width: 1080px) {
+  .naam-layout, .naam-layout.is-choosing { grid-template-columns: minmax(0, 1fr); }
+  .naam-side { position: static; max-height: none; overflow: visible; }
+}

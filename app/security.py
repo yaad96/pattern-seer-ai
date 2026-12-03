@@ -147,6 +147,11 @@ PAGE_ROUTES = (
     ("POST", re.compile(r"/api/jobs/[^/]+/downloads")),  # the downloads box: make a download's files, and how far
     ("GET", re.compile(r"/api/jobs/[^/]+/downloads")),
     ("GET", re.compile(r"/files/[^/]+/[^/]+")),
+    # the Naam-Nambar Tool (app/naamnumbertool/routes.py; there only when the setting naam_nambar is on): its routes keep
+    # every login to its own orders, size charts and fonts, and to the panel jobs made on its own page
+    ("GET", re.compile(r"/api/naam/.+")),
+    ("POST", re.compile(r"/api/naam/.+")),
+    ("DELETE", re.compile(r"/api/naam/.+")),
 )
 # What the demo login may reach: the demo page /customerep and what it calls (not the client pages). Since 2026-11-26
 # also the list of its own jobs, for its page's History tab, as a client login has (the route gives it no one else's).

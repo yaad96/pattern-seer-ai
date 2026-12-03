@@ -31,6 +31,11 @@ static/examples/*.webp
 # The production prompt set: its own private repository (pattern-seer-prompts)
 prompts-private/
 
+# The Naam-Nambar Tool's engine: its own private repository (pattern-seer-naamnumbertool), checked out in this
+# folder. The tool's page (static/js/naamnumbertool.js, static/css/naamnumbertool.css) and its hooks in the app are
+# public; without the engine the app runs as before, with the tool off.
+app/naamnumbertool/
+
 # Billing exports from the OpenAI / Anthropic dashboards (private)
 downloaded_csvs/
 

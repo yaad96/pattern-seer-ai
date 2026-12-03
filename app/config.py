@@ -121,6 +121,14 @@ class Settings(BaseSettings):
     # /panels, the studio's production-panel page (studio login), which the studio page links to; on here and on the
     # online server (the owner, 2026-11-07). JERSEY_PANELS_PAGE=false turns it and the link off
     panels_page: bool = True
+    # the Naam-Nambar Tool (app/naamnumbertool/): a team's player list turned into a print-ready roll layout, as a tab of the
+    # client pages and the demo page. Off unless JERSEY_NAAM_NAMBAR=true: it is new, and a deploy of other work must
+    # never switch it on by itself
+    naam_nambar: bool = False
+    # ...and then it is on the demo page only (the demo login, and the head admin there). JERSEY_NAAM_NAMBAR_CLIENTS=true
+    # puts it on every client's page as well (the owner, 2026-12-02: "for now only be in demo, in no other client,
+    # even in local")
+    naam_nambar_clients: bool = False
     # the Dashboard counts nothing from before this date or time (ISO, e.g. 2026-11-08 = midnight on this machine's
     # clock); empty = everything. The owner's Mac's .env sets 2026-11-08; the online server shows everything
     dashboard_since: str = ""

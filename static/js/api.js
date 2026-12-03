@@ -54,6 +54,17 @@ export async function loadConfig() {
 
 const JOBS_API = '/api/jobs';
 const FILES = '/files';
+const NAAM_API = '/api/naam';
+
+/** URL of a file of a Naam-Nambar order: its print PDF (naam-nambar.pdf), its EPS, or an uploaded panel's preview. */
+export function naamFileUrl(orderId, name, download) {
+  return `${NAAM_API}/orders/${seg(orderId)}/files/${seg(name)}${download ? '?download=1' : ''}`;
+}
+
+/** URL of an uploaded panel's small preview (a set of POST /api/naam/uploads); `page`: as for the other calls. */
+export function naamUploadUrl(setId, name, page) {
+  return `${NAAM_API}/uploads/${seg(setId)}/files/${seg(name)}?page=${seg(page || '')}`;
+}
 
 /** URL of a job file: inline by default, as an attachment with download=true. */
 export function fileUrl(jobId, filename, download) {
@@ -134,6 +145,40 @@ async function request(method, path, options) {
   if (!res.ok) throw new ApiError(errorMessage(res.status, data), res.status, data ? data.detail : undefined);
   if (data === null) throw new ApiError('Unexpected response from the server.', res.status);
   return data;
+}
+
+/** POST a form with XMLHttpRequest, the only way to hear how much of a big file has gone: onProgress(fraction 0..1)
+ * while it is sent, then onProgress(null) once all of it is with the server. Returns {promise, abort()}; the promise
+ * ends as request() does (the answer's JSON, or an ApiError). */
+function upload(path, form, onProgress) {
+  const xhr = new XMLHttpRequest();
+  const promise = new Promise((resolve, reject) => {
+    xhr.open('POST', path);
+    xhr.setRequestHeader('Accept', 'application/json');
+    xhr.upload.addEventListener('progress', (event) => {
+      if (onProgress && event.lengthComputable && event.total) onProgress(event.loaded / event.total);
+    });
+    xhr.upload.addEventListener('load', () => {
+      if (onProgress) onProgress(null);
+    });
+    xhr.addEventListener('load', () => {
+      let data = null;
+      try {
+        data = xhr.responseText ? JSON.parse(xhr.responseText) : null;
+      } catch (_) {
+        data = null;
+      }
+      if (xhr.status === 401) {
+        window.location.href = `/login?next=${encodeURIComponent(window.location.pathname + window.location.hash)}`;
+      }
+      if (xhr.status >= 200 && xhr.status < 300 && data !== null) resolve(data);
+      else reject(new ApiError(errorMessage(xhr.status, data), xhr.status, data ? data.detail : undefined));
+    });
+    xhr.addEventListener('error', () => reject(new ApiError('Cannot reach the server. Check that it is running and that you are on the factory network.', 0)));
+    xhr.addEventListener('abort', () => reject(new ApiError('The upload was stopped.', 0)));
+    xhr.send(form);
+  });
+  return { promise, abort: () => xhr.abort() };
 }
 
 export const api = {
@@ -343,6 +388,95 @@ export const api = {
   /** POST .../variants/{index}/retry -> {job_id}: generate one failed Recreate image again (a new image call). */
   retryVariant(jobId, index) {
     return request('POST', `${JOBS_API}/${seg(jobId)}/variants/${seg(index)}/retry`);
+  },
+
+  /* ---- the Naam-Nambar Tool (app/naamnumbertool/routes.py; there only when /api/config says naam_nambar). `page` tells
+   * the server which page the head admin has open ("client:<slug>" or "demo"); the other logins have their own. ---- */
+
+  /** GET /api/naam/config -> {pattern_sets, fonts, panel_in, defaults, max_players}. */
+  naamConfig(page) {
+    return request('GET', `${NAAM_API}/config?page=${seg(page)}`);
+  },
+
+  /** GET /api/naam/jobs -> [{id, created_at, panels: {front, back, sleeve: preview file}}]: the designs to choose from. */
+  naamJobs(page) {
+    return request('GET', `${NAAM_API}/jobs?page=${seg(page)}`);
+  },
+
+  /** POST /api/naam/players (multipart: text | file) -> {rows}: a pasted or uploaded player list as rows. */
+  naamPlayers({ text, file }) {
+    const form = new FormData();
+    if (file) form.append('file', file, file.name || 'list.csv');
+    else form.append('text', text || '');
+    return request('POST', `${NAAM_API}/players`, { form });
+  },
+
+  /** POST /api/naam/plan {page, design, rows, spec} -> the plan (pieces, pages, problems, summary, rows). */
+  naamPlan(body) {
+    return request('POST', `${NAAM_API}/plan`, { json: body });
+  },
+
+  /** POST /api/naam/orders (multipart: body=JSON like naamPlan's) -> {id}. */
+  naamOrder(body) {
+    const form = new FormData();
+    form.append('body', JSON.stringify(body));
+    return request('POST', `${NAAM_API}/orders`, { form });
+  },
+
+  /** POST /api/naam/uploads (multipart: file, kind, page, set_id) -> {set, kind, panels, width, height}: one panel
+   * picture stored on the server at once. onProgress: see upload(). Returns {promise, abort()}. */
+  naamUpload({ page, setId, kind, file }, onProgress) {
+    const form = new FormData();
+    form.append('file', file, file.name || `${kind}.png`);
+    form.append('kind', kind);
+    form.append('page', page || '');
+    form.append('set_id', setId || '');
+    return upload(`${NAAM_API}/uploads`, form, onProgress);
+  },
+
+  /** GET /api/naam/uploads/{set} -> {set, panels}: which panels a set of uploads still holds (404 when it is gone). */
+  naamUploads(setId, page) {
+    return request('GET', `${NAAM_API}/uploads/${seg(setId)}?page=${seg(page)}`);
+  },
+
+  naamUploadDrop(setId, kind, page) {
+    return request('DELETE', `${NAAM_API}/uploads/${seg(setId)}/${seg(kind)}?page=${seg(page)}`);
+  },
+
+  naamOrders(page) {
+    return request('GET', `${NAAM_API}/orders?page=${seg(page)}`);
+  },
+
+  naamOrderGet(orderId, page) {
+    return request('GET', `${NAAM_API}/orders/${seg(orderId)}?page=${seg(page)}`);
+  },
+
+  naamOrderDelete(orderId, page) {
+    return request('DELETE', `${NAAM_API}/orders/${seg(orderId)}?page=${seg(page)}`);
+  },
+
+  /** POST /api/naam/patterns {page, chart: {name, shape, sizes}} -> the saved pattern set. */
+  naamChart(page, chart) {
+    return request('POST', `${NAAM_API}/patterns`, { json: { page, chart } });
+  },
+
+  /** POST /api/naam/patterns/own {page, design} -> a size chart in the design's own shape: the cut shape that a
+   * designer's PDF holds around each piece, scaled for every size. */
+  naamChartOwn(page, design) {
+    return request('POST', `${NAAM_API}/patterns/own`, { json: { page, design } });
+  },
+
+  naamChartDelete(setId, page) {
+    return request('DELETE', `${NAAM_API}/patterns/${seg(setId)}?page=${seg(page)}`);
+  },
+
+  /** POST /api/naam/fonts (multipart: file, page) -> {id, label, bangla, ansi, own}: a font of the login's own (TTF
+   * or OTF). The same file sent again answers with the font that is there already. */
+  naamFont(page, file) {
+    const form = new FormData();
+    form.append('file', file, file.name || 'font.ttf');
+    form.append('page', page || '');
+    return request('POST', `${NAAM_API}/fonts`, { form });
   },
 
 };

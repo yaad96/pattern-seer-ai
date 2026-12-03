@@ -310,6 +310,10 @@ a { color: var(--accent-text); }
 /* The "Customer dashboard" tab (customerboard.js): on a client page only */
 #tab-tokens { display: none; }
 [data-client] #tab-tokens { display: inline-flex; }
+/* The Naam-Nambar Tool's tab: only where app.js found it on (the server's setting, a page with its own jobs).
+   Everything else of the tool's is in naamnumbertool.css. */
+#tab-naam { display: none; }
+.has-naam #tab-naam { display: inline-flex; }
 
 .choices { display: grid; gap: 8px; }
 .choice { position: relative; display: block; cursor: pointer; }
@@ -465,9 +469,9 @@ a { color: var(--accent-text); }
 @keyframes shimmer { from { background-position: 100% 50%; } to { background-position: 0 50%; } }
 
 .toasts {
-  /* above the downloads box and the jobs box when they show (--downloads-h, --jobs-h: their heights, set by
-     downloads.js and jobsbox.js) */
-  position: fixed; right: 16px; bottom: calc(16px + var(--downloads-h, 0px) + var(--jobs-h, 0px)); z-index: 200;
+  /* above the downloads box, the jobs box and the Naam-Nambar Tool's uploads box when they show (--downloads-h,
+     --jobs-h, --uploads-h: their heights, set by downloads.js, jobsbox.js and naamnumbertool.js) */
+  position: fixed; right: 16px; bottom: calc(16px + var(--downloads-h, 0px) + var(--jobs-h, 0px) + var(--uploads-h, 0px)); z-index: 200;
   display: flex; flex-direction: column; gap: 8px; width: min(380px, calc(100vw - 32px)); pointer-events: none;
 }
 .toast {
