@@ -909,9 +909,17 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
   syncMode();
   if (client) onPurse(() => syncReady()); // the purse read or changed: the hint and Generate follow it
 
+  // A freshly loaded page shows nothing in the Result area until a job is made on it (the owner, 2026-12-02): the job
+  // last made here is not put back. If it is still being made, the jobs box says so and where it will be found; a
+  // job that has ended is in History like any other.
   const last = storage.get(LAST_JOB_KEY, null);
-  if (typeof last === 'string' && JOB_ID_RE.test(last)) showJob(last, false);
-  else renderEmpty();
+  storage.remove(LAST_JOB_KEY);
+  renderEmpty();
+  if (typeof last === 'string' && JOB_ID_RE.test(last) && jobsBox) {
+    api.job(last).then((job) => {
+      if (isActive(job.status)) jobsBox.track(last, { active: true });
+    }).catch(() => {});
+  }
 
   return {
     acceptFile,
