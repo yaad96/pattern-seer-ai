@@ -50,6 +50,8 @@ CLAUDE_BILLED_REFUSALS = frozenset({"bio", "frontier_llm", "reasoning_extraction
 # OpenAI text models (Responses API), short context (<= 272K input tokens), by usage.service_tier.
 OPENAI_TEXT_PRICES: dict[str, dict[str, float]] = {
     "gpt-6.1-sol": {"input": 2.0, "cached_input": 0.1, "cache_write_30m": 2.5, "cache_write_12h": 5.0, "output": 10.0},
+    # read 2026-12-04. Its release date is not on the pricing page, so it is not among OPENAI_UPLIFT_MODELS below
+    "gpt-6-luna": {"input": 0.1, "cached_input": 0.01, "cache_write_30m": 0.125, "cache_write_12h": 0.25, "output": 0.5},
 }
 OPENAI_TIER = {"default": 1.0, "auto": 1.0, "standard": 1.0, "flex": 0.5, "priority": 2.0, "ultrafast": 6.0}
 # OpenAI's regional (data residency) endpoints cost 10% more for models released on or after 2026-03-05.

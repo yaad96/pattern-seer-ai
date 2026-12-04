@@ -37,7 +37,13 @@ class OpenAIBriefWriter:
     async def analyze_reference(self, req: BriefRequest) -> ReferenceAnalysis:
         return await self._parse(req, ReferenceAnalysis, "reference check")
 
-    def _request_kwargs(self, req: BriefRequest, text_format: type[pydantic.BaseModel]) -> dict:
+    async def parse(self, req: BriefRequest, text_format: type[T], *, effort: str = REASONING_EFFORT, task: str) -> T:
+        """One structured-output call for a caller that brings its own prompts and answer format. `task` names the
+        answer in an error's sentence."""
+        return await self._parse(req, text_format, task, effort)
+
+    def _request_kwargs(self, req: BriefRequest, text_format: type[pydantic.BaseModel],
+                        effort: str = REASONING_EFFORT) -> dict:
         content: list[dict] = [
             {
                 "type": "input_image",
@@ -56,12 +62,12 @@ class OpenAIBriefWriter:
             "store": False,  # single-turn call; nothing needs to be kept server-side
         }
         if self.model.startswith(REASONING_PREFIXES) and "-chat" not in self.model:
-            kwargs["reasoning"] = {"effort": REASONING_EFFORT}
+            kwargs["reasoning"] = {"effort": effort}
         return kwargs
 
-    async def _parse(self, req: BriefRequest, text_format: type[T], task: str) -> T:
+    async def _parse(self, req: BriefRequest, text_format: type[T], task: str, effort: str = REASONING_EFFORT) -> T:
         """One structured-output call; SDK errors and unusable replies become ProviderError."""
-        kwargs = self._request_kwargs(req, text_format)
+        kwargs = self._request_kwargs(req, text_format, effort)
         params = {k: v for k, v in kwargs.items() if k not in ("instructions", "input", "text_format")}
         params.update(text_format=text_format.__name__, api_host=self._client.base_url.host)
         req.meta.update(endpoint="responses.parse", params=params)
