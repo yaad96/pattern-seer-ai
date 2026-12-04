@@ -21,7 +21,13 @@
 }
 .naam-set-cell.is-sleeve { grid-column: 1 / -1; justify-self: center; width: 64%; aspect-ratio: 24 / 14; }
 .naam-set-cell img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.naam-jobs { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; max-height: 640px; overflow: auto; padding: 4px; }
+/* the list scrolls by itself and is never taller than the window has room for, so that the card ends in the window
+   with "Finalize Panel" under the list, however many panel jobs there are. 260px: what else of the page is in the
+   window with the list (the tabs, the card's head, the two ways of choosing, the card's foot) */
+.naam-jobs {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 18px; overflow: auto; padding: 4px;
+  max-height: clamp(280px, calc(100vh - var(--header-h) - 260px), 640px);
+}
 .naam-job {
   display: flex; flex-direction: column; gap: 8px; padding: 0; text-align: left; cursor: pointer;
   border: 0; background: none; color: var(--text-2); font: inherit; font-size: 12.5px;
@@ -30,7 +36,14 @@
 .naam-job.is-on { color: var(--accent-text); font-weight: 600; }
 .naam-job.is-on .naam-set { border-color: var(--accent); background: var(--accent-soft); box-shadow: 0 0 0 3px var(--accent-soft); }
 .naam-job:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: var(--radius); }
-.naam-finalize { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding-top: 4px; }
+/* "Finalize Panel" is the foot of the design's card, and it stays at the bottom of the window while the card reaches
+   below it: the button is in view however long the list of panels is (the owner, 2026-12-04: it "gets drowned in
+   all past history") */
+.naam-finalize {
+  position: sticky; bottom: 0; z-index: 5; display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px;
+  margin: 0 -20px -20px; padding: 12px 20px; background: var(--surface); border-top: 1px solid var(--border);
+  border-radius: 0 0 var(--radius-l) var(--radius-l); box-shadow: 0 -10px 16px -14px rgba(16, 24, 40, 0.45);
+}
 .naam-finalize .hint { flex: 1; min-width: 220px; margin: 0; }
 .naam-final { display: grid; grid-template-columns: minmax(130px, 190px) minmax(0, 1fr); gap: 16px; align-items: center; }
 .naam-final-text { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
