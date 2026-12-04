@@ -33,6 +33,7 @@ const COLUMNS = [['sl', 'SL'], ['name', 'Name'], ['number', 'Number'], ['size', 
 const PDF = 'naam-nambar.pdf';
 const ACTIVE = ['queued', 'running'];
 const PLAN_DELAY_MS = 450;
+const LIST_NOTES = 12; // what the readings of the lists said about them: as many as a plan takes (the server's limit)
 const POLL_MS = 1500;
 
 let sheet = null;
@@ -225,10 +226,12 @@ export async function initNaam(root, { page, keyPrefix }) {
     spec: merged(config.defaults, saved.spec),
     rows: Array.isArray(saved.rows) ? saved.rows.filter((row) => row && typeof row === 'object').slice(0, config.max_players) : [],
     // what the reading of the pasted list said about it as a whole (the server's `notes`); the plan shows them
-    listNotes: Array.isArray(saved.notes) ? saved.notes.filter((note) => typeof note === 'string').slice(0, 12) : [],
+    listNotes: Array.isArray(saved.notes) ? saved.notes.filter((note) => typeof note === 'string').slice(-LIST_NOTES) : [],
     design: {
       mode: saved.mode === 'upload' ? 'upload' : 'job',
-      jobId: typeof saved.jobId === 'string' ? saved.jobId : '',
+      // never saved: on a freshly loaded page no panel job is chosen, so "Finalize Panel" is off until one is picked
+      // (the owner, 2026-12-04: it "should be disabled until one panel is selected")
+      jobId: '',
       uploadId: typeof saved.uploadId === 'string' ? saved.uploadId : '', // the server's set of this browser's uploaded panels
       panels: {}, // the uploaded panels by kind: {name, v}; v changes with each upload, so its preview is fetched afresh
       orderId: '', // an earlier order whose uploaded panels are used (after "Open again")
@@ -255,7 +258,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   function remember() {
     const d = state.design;
     storage.set(KEY, {
-      spec: state.spec, rows: state.rows, notes: state.listNotes, mode: d.mode, jobId: d.jobId, uploadId: d.uploadId,
+      spec: state.spec, rows: state.rows, notes: state.listNotes, mode: d.mode, uploadId: d.uploadId,
       panelNames: d.orderId ? {} : Object.fromEntries(KINDS.filter((kind) => d.panels[kind]).map((kind) => [kind, d.panels[kind].name])),
     });
   }
@@ -494,14 +497,26 @@ export async function initNaam(root, { page, keyPrefix }) {
         toast('No players were found in that list.', { kind: 'warning' });
         return;
       }
-      state.rows = rows;
-      state.listNotes = Array.isArray(notes) ? notes : [];
+      // what was read is added to the rows that are there, never put in their place (the owner, 2026-12-04: "append
+      // the names to the existing rows"): a team's list comes in several messages. A row with nothing in it goes
+      const kept = state.rows.filter((row) => COLUMNS.some(([key]) => String(row[key] || '').trim()));
+      if (kept.length + rows.length > config.max_players) {
+        toast(`With these the list would have ${kept.length + rows.length} players. The most in one order is ${config.max_players}.`, { kind: 'error' });
+        return;
+      }
+      state.rows = kept.concat(rows);
+      state.listNotes = state.listNotes.concat(Array.isArray(notes) ? notes : []).slice(-LIST_NOTES);
       paste.value = '';
       if (inBangla && state.spec.number.digits !== 'bangla') { // the numbers are printed as the list wrote them
         state.spec.number.digits = 'bangla';
         build();
         toast('The list’s numbers are in Bangla numerals, so the jersey numbers are set to Bangla too. You can change that under Numbers.', { kind: 'info' });
       } else renderRows();
+      if (kept.length) { // the new rows stand under the old ones, which the table may not show without scrolling
+        const first = tableWrap.querySelector(`tbody tr:nth-child(${kept.length + 1})`);
+        if (first) tableWrap.scrollTop = first.offsetTop - tableWrap.querySelector('thead').offsetHeight;
+        toast(rows.length === 1 ? 'One player was added to the list.' : `${rows.length} players were added to the list.`, { kind: 'success' });
+      }
       changed();
     } catch (err) {
       toast(err.message, { kind: 'error' });

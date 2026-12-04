@@ -749,6 +749,8 @@ const BN = new Map(Object.entries({
   'Every player is removed from the list.': 'লিস্ট থেকে সব প্লেয়ার মুছে যাবে।',
   'No players were found in that list.': 'এই লিস্টে কোনো প্লেয়ার পাওয়া যায়নি।',
   'Paste the list into the box first.': 'আগে বক্সে লিস্টটি পেস্ট করুন।',
+  // a list that is read is added to the rows that are there (the owner, 2026-12-04)
+  'One player was added to the list.': 'লিস্টে 1 জন প্লেয়ার যোগ হয়েছে।',
   // a size may be written in Bangla too (the owner, 2026-12-03)
   // the owner's words (2026-12-04), under the paste box: "jevabe khushi player der size information paste korun, amra sort kore felbo"
   'Paste the players’ size information any way you like; we will sort it out.': 'যেভাবে খুশি প্লেয়ারদের সাইজ ইনফরমেশন পেস্ট করুন, আমরা সর্ট করে ফেলবো।',
@@ -1017,6 +1019,8 @@ const PATTERNS = [
   [/^These panels hold about (\d+) dots per inch\. Higher values than (\d+) dpi would add nothing, so they are not offered\.$/, 'এই প্যানেলগুলোতে প্রতি ইঞ্চিতে প্রায় $1 ডট আছে। $2 dpi-এর বেশি মানে কিছুই বাড়ত না, তাই সেগুলো দেওয়া হয়নি।'],
   [/^These panels hold about (\d+) dots per inch\.$/, 'এই প্যানেলগুলোতে প্রতি ইঞ্চিতে প্রায় $1 ডট আছে।'],
   [/^The list has (\d+) players\. The most in one order is (\d+)\.$/, 'লিস্টে $1 জন প্লেয়ার আছে। এক অর্ডারে সর্বোচ্চ $2 জন।'],
+  [/^With these the list would have (\d+) players\. The most in one order is (\d+)\.$/, 'এগুলো যোগ করলে লিস্টে $1 জন প্লেয়ার হবে। এক অর্ডারে সর্বোচ্চ $2 জন।'],
+  [/^(\d+) players were added to the list\.$/, 'লিস্টে $1 জন প্লেয়ার যোগ হয়েছে।'],
   [/^AI designer: (.+)$/, (_, w) => `এআই ডিজাইনার: ${w === 'off' ? 'বন্ধ' : withModel(w)}`],
   [/^Image AI: (.+)$/, (_, list) => `ইমেজ এআই: ${list.split(', ').map(withModel).join(', ')}`],
   [/^Version ([\d.]+)$/, 'ভার্সন $1'],

@@ -45,6 +45,11 @@
   border-radius: 0 0 var(--radius-l) var(--radius-l); box-shadow: 0 -10px 16px -14px rgba(16, 24, 40, 0.45);
 }
 .naam-finalize .hint { flex: 1; min-width: 220px; margin: 0; }
+/* off, the button is plainly grey: the app's usual look of a button that is off, a paler blue, reads as on in a bar
+   that is always in view (the owner, 2026-12-04: it "should be disabled until one panel is selected") */
+.naam-finalize .btn-primary:disabled, .naam-finalize .btn-primary:disabled:hover {
+  opacity: 1; background: var(--surface-3); border-color: var(--border-strong); color: var(--text-3);
+}
 .naam-final { display: grid; grid-template-columns: minmax(130px, 190px) minmax(0, 1fr); gap: 16px; align-items: center; }
 .naam-final-text { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; min-width: 0; }
 .naam-final-text .badge { max-width: 100%; height: auto; padding-block: 3px; white-space: normal; text-align: left; line-height: 1.35; }
