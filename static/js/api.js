@@ -447,6 +447,19 @@ export const api = {
     return request('DELETE', `${NAAM_API}/uploads/${seg(setId)}/${seg(kind)}?page=${seg(page)}`);
   },
 
+  /** The lists the server read for the Naam-Nambar Tool (the head admin's alone): History's cards, one whole, delete. */
+  naamReadings(limit) {
+    return request('GET', `${NAAM_API}/readings?limit=${limit || 60}`);
+  },
+
+  naamReading(id) {
+    return request('GET', `${NAAM_API}/readings/${seg(id)}`);
+  },
+
+  naamReadingDelete(id) {
+    return request('DELETE', `${NAAM_API}/readings/${seg(id)}`);
+  },
+
   naamOrders(page) {
     return request('GET', `${NAAM_API}/orders?page=${seg(page)}`);
   },

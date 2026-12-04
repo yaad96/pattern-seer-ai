@@ -21,7 +21,7 @@ const PREFS_KEY = 'dashboard.prefs';
 const DAY_MS = 86400000;
 const PANEL_NAMES = { front: 'Front', back: 'Back', sleeve: 'Sleeve' };
 const BACK_METHODS = { mirror: 'Mirror of the front', copy: 'Copy of the front', image: 'Back picture' };
-const PURPOSES = { image: 'Image', brief: 'Design brief', reference_check: 'Reference check' };
+const PURPOSES = { image: 'Image', brief: 'Design brief', reference_check: 'Reference check', player_list: 'Player list' };
 const MACHINES = { server: 'Server', mac: 'Mac' };
 const machineName = (m) => (Object.prototype.hasOwnProperty.call(MACHINES, m) ? MACHINES[m] : m || '');
 
@@ -55,12 +55,14 @@ const MODES = { pattern: 'Pattern only', flat_jersey: 'Flat jersey artwork', rep
 /** The dashboard's name for a job's output type, and its filter key. */
 function typeOf(job) {
   if (job.kind === 'design') return { key: 'design', label: 'Design from description' };
+  // a player list read for the Naam-Nambar Tool: kept by that tool, not in the job store (the report adds them)
+  if (job.kind === 'naam_list') return { key: 'naam_list', label: 'Player list' };
   return { key: job.mode || 'recreate', label: MODES[job.mode] || job.mode || 'Recreate from image' };
 }
 
 /** Tokens, images and money of a set of calls. */
 export function sum(calls) {
-  const t = { cost: 0, uncosted: 0, ai: 0, failed: 0, image: 0, designer: 0, designerCalls: 0, input: 0, output: 0 };
+  const t = { cost: 0, uncosted: 0, ai: 0, failed: 0, image: 0, designer: 0, designerCalls: 0, lists: 0, input: 0, output: 0 };
   for (const c of calls) {
     const cost = typeof c.cost_usd === 'number' ? c.cost_usd : null;
     if (cost === null) t.uncosted += 1;
@@ -69,6 +71,8 @@ export function sum(calls) {
       if (c.status === 'ok') t.ai += 1;
       else t.failed += 1;
       t.image += cost || 0;
+    } else if (c.purpose === 'player_list') {
+      t.lists += cost || 0;
     } else {
       t.designerCalls += 1;
       t.designer += cost || 0;
@@ -366,7 +370,8 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
     const perImage = t.ai ? t.image / t.ai : null;
     return h('div', { class: 'dash-tiles' },
       tile('Total cost', money(t.cost || 0),
-        h('span', null, h('span', null, 'Image AI'), ` ${money(t.image || 0)} · `, h('span', null, 'AI designer'), ` ${money(t.designer || 0)}`)),
+        h('span', null, h('span', null, 'Image AI'), ` ${money(t.image || 0)} · `, h('span', null, 'AI designer'), ` ${money(t.designer || 0)}`,
+          t.lists ? [' · ', h('span', null, 'Player lists'), ` ${money(t.lists)}`] : null)),
       tile('AI images', fmtInt(t.ai || 0), perImage !== null
         ? h('span', null, h('span', null, 'Average per image'), ` ${money(perImage)}`) : null),
       tile('Jobs', fmtInt(total.jobs), h('span', null, plural(total.failedJobs, 'failed', 'failed'), ' · ',
@@ -629,6 +634,8 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       parts.push(h('div', { class: 'dash-sub' }, items));
     } else if (job.kind === 'design' && job.refine) {
       parts.push(h('div', { class: 'dash-sub' }, 'Refinement'));
+    } else if (job.kind === 'naam_list' && typeof job.players === 'number') {
+      parts.push(h('div', { class: 'dash-sub' }, plural(job.players, 'player', 'players')));
     }
     return h('td', null, parts);
   }
@@ -652,7 +659,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       icon('chevron', open ? 'chev is-open' : 'chev'), `Calls (${r.calls.length})`);
     callsBtn.disabled = !r.calls.length;
     const openBtn = !job.deleted && (job.machine || report.machine) === report.machine && onOpenJob
-      ? h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onClick: () => onOpenJob(job.id) }, 'Details') : null;
+      ? h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onClick: () => onOpenJob(job.id, job.kind) }, 'Details') : null;
     const cost = costCell(s, !job.cost_recorded && r.made);
     const main = h('tr', { class: ['dash-job', open && 'is-open'] },
       h('td', { class: 'nowrap' }, clockTime(r.at, prefs.zone)),
@@ -667,7 +674,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       h('td', { class: 'num' }, cost),
       tokensOn() ? h('td', { class: 'num' }, ourCell(job, r.made)) : null,
       h('td', { class: 'nowrap' }, callsBtn, openBtn));
-    if (openBtn) rowOpens(main, () => onOpenJob(job.id), OPENS); // the whole row, like its Details button
+    if (openBtn) rowOpens(main, () => onOpenJob(job.id, job.kind), OPENS); // the whole row, like its Details button
     const detail = h('tr', { class: 'dash-calls', hidden: !open }, h('td', { colspan: tokensOn() ? '11' : '10' }, open ? callsTable(r.calls) : null));
     callsBtn.addEventListener('click', () => {
       const now = !expanded.has(key);
@@ -751,7 +758,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       for (const c of r.calls) {
         const k = c.tokens || {};
         lines.push([r.day, callTime(c), r.job.machine || report.machine, r.job.id, r.job.chat || '',
-          r.job.kind === 'design' ? 'design' : r.job.mode,
+          r.job.kind === 'design' ? 'design' : r.job.kind === 'naam_list' ? 'player_list' : r.job.mode,
           (r.job.panels || []).join('+'), r.job.mode === 'panels' ? r.job.back : '', r.job.demo ? 'yes' : 'no', r.job.client || '',
           tokensHere ? r.job.tokens ?? '' : '', r.job.deleted ? 'yes' : 'no', c.purpose,
           c.panel, c.provider, c.model, c.size, c.status, c.attempt, c.trigger, c.latency_s,

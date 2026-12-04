@@ -22,7 +22,9 @@ import { callout, closeDialog, confirmDialog, loadingRow, openLightbox, segmente
 
 const PAGE = 60;
 const MAX_LIMIT = 500; // GET /api/jobs limit upper bound
-const KIND_LABEL = { recreate: 'Recreate', design: 'Design' };
+// naam_list: a player list read for the Naam-Nambar Tool. That tool keeps them, not the job store; the head admin's
+// History lists them among the jobs (GET /api/naam/readings).
+const KIND_LABEL = { recreate: 'Recreate', design: 'Design', naam_list: 'Player list' };
 
 const truncate = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
@@ -141,10 +143,13 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
   const studio = scope === 'studio';
   const forClient = scope === 'customer';
   const tokensText = (n) => (typeof n === 'number' ? `${fmtInt(n)} tokens` : '');
+  // the player lists read for the Naam-Nambar Tool: the head admin's alone, and only where that tool is on
+  const lists = studio && Boolean((getConfig() || {}).naam_nambar);
 
   const filter = segmented({
     legend: 'Show',
-    options: [{ value: '', label: 'All' }, { value: 'recreate', label: 'Recreate' }, { value: 'design', label: 'Design' }],
+    options: [{ value: '', label: 'All' }, { value: 'recreate', label: 'Recreate' }, { value: 'design', label: 'Design' },
+      ...(lists ? [{ value: 'naam_list', label: 'Player lists' }] : [])],
     value: '',
     onChange: (value) => {
       state.kind = value;
@@ -175,7 +180,12 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     try {
       // the Partner dashboard lists the clients' jobs, whoever looks at it (the head admin opens it too)
       // and a client page lists that client's (the head admin opens a client's page too)
-      const items = await api.listJobs({ limit: state.limit, kind: state.kind || undefined, clients: scope === 'partner', client, demo });
+      const [jobs, read] = await Promise.all([
+        state.kind === 'naam_list' ? [] : api.listJobs({ limit: state.limit, kind: state.kind || undefined, clients: scope === 'partner', client, demo }),
+        lists && (!state.kind || state.kind === 'naam_list') ? api.naamReadings(state.limit).catch(() => []) : [],
+      ]);
+      // ids sort by the time they were made, a reading's like a job's
+      const items = read.length ? [...jobs, ...read].sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, state.limit) : jobs;
       if (mine !== state.seq) return;
       state.items = items;
       state.loaded = true;
@@ -189,7 +199,26 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     }
   }
 
+  /** A player list that was read for the Naam-Nambar Tool: the first line of what was pasted, how many players,
+   * what the call cost. */
+  function listCard(s) {
+    const meta = [modelLabel(s.provider, s.model),
+      typeof s.players === 'number' ? `${s.players} player${s.players === 1 ? '' : 's'}` : '', ...cardCost(s)];
+    return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => openReading(s.id) },
+      h('span', { class: 'job-card-media' }, icon('sheet'),
+        s.status !== 'succeeded' ? h('span', { class: 'job-card-status' }, statusBadge(s.status)) : null),
+      h('span', { class: 'job-card-body' },
+        h('span', { class: 'job-card-top' },
+          h('span', { class: 'badge badge-accent' }, KIND_LABEL.naam_list),
+          h('span', { title: fmtDateTime(s.created_at) }, fmtRelative(s.created_at))),
+        h('span', { class: 'job-card-title', 'data-no-translate': '' }, s.message || 'Player list'),
+        s.client_name ? h('span', { class: 'job-card-client', 'data-no-translate': '' }, s.client_name)
+          : s.demo ? h('span', { class: 'job-card-client' }, 'Demo login') : null,
+        h('span', { class: 'job-card-meta' }, dotSeparated(meta.filter(Boolean)))));
+  }
+
   function card(s) {
+    if (s.kind === 'naam_list') return listCard(s);
     const title = s.kind === 'design' ? (s.message || 'Design') : 'Recreate from image';
     const meta = [forClient ? '' : modelLabel(s.provider, s.model), `${s.succeeded}/${s.variants} variant${s.variants === 1 ? '' : 's'}`];
     if (studio) meta.push(...cardCost(s)); // the real API cost: the head admin's alone
@@ -234,8 +263,106 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     replace(more, n >= state.limit && state.limit < MAX_LIMIT ? loadMore : null);
   }
 
+  /* ---------- a player list read for the Naam-Nambar Tool, whole ---------- */
+  async function openReading(id) {
+    const titleId = uid('drawer-title');
+    const dlg = h('dialog', { class: 'drawer', 'aria-labelledby': titleId });
+    const title = h('h2', { class: 'drawer-title', id: titleId }, 'Player list');
+    const sub = h('div', { class: 'drawer-sub' });
+    const body = h('div', { class: 'drawer-body' }, loadingRow('Loading…'));
+    const closeBtn = h('button', { type: 'button', class: 'btn btn-icon btn-ghost', 'aria-label': 'Close details' }, icon('x'));
+    closeBtn.addEventListener('click', () => closeDialog(dlg));
+    dlg.appendChild(h('div', { class: 'drawer-panel' },
+      h('header', { class: 'drawer-header' }, h('div', { class: 'drawer-heading' }, title, sub), closeBtn),
+      body));
+    showDialog(dlg, () => {});
+    let r;
+    try {
+      r = await api.naamReading(id);
+    } catch (err) {
+      replace(body, callout('error', err.message));
+      return;
+    }
+    if (!dlg.isConnected) return;
+    const rows = Array.isArray(r.rows) ? r.rows : [];
+    const used = r.usage || {};
+    const tokensIn = (used.input_tokens || 0) + (used.cache_read_input_tokens || 0) + (used.cache_creation_input_tokens || 0);
+    const cost = cardCost(r);
+    replace(sub,
+      h('span', { class: 'badge badge-accent' }, KIND_LABEL.naam_list),
+      statusBadge(r.status),
+      r.client_name ? h('span', { class: 'badge', 'data-no-translate': '' }, r.client_name)
+        : r.demo ? h('span', { class: 'badge' }, 'Demo login') : null,
+      h('span', null, fmtDateTime(r.at)),
+      h('span', null, cost.length ? `Total cost ${cost.join(' · ')}` : ''),
+      h('span', { class: 'mono' }, r.id));
+    const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger' }, icon('trash'), 'Delete');
+    deleteBtn.addEventListener('click', async () => {
+      const ok = await confirmDialog({
+        title: 'Delete this player list?',
+        message: 'The pasted text and what was read from it are removed from the server. Its cost stays on the dashboard. This cannot be undone.',
+        confirmLabel: 'Delete',
+        danger: true,
+      });
+      if (!ok) return;
+      setBusy(deleteBtn, true, 'Deleting…');
+      try {
+        await api.naamReadingDelete(r.id);
+      } catch (err) {
+        setBusy(deleteBtn, false);
+        toast(err.message, { kind: 'error' });
+        return;
+      }
+      closeDialog(dlg);
+      toast('Player list deleted.', { kind: 'success' });
+      state.items = state.items.filter((item) => item.id !== r.id);
+      render();
+      if (onDeleted) onDeleted(r.id);
+    });
+    const table = rows.length
+      ? h('table', { class: 'dash-table reading-table' },
+        h('thead', null, h('tr', null, ['#', 'Name', 'Number', 'Size', 'Note'].map((label) => h('th', null, label)))),
+        h('tbody', null, rows.map((row, i) => h('tr', null,
+          h('td', { class: 'num' }, String(i + 1)),
+          h('td', { 'data-no-translate': '' }, row.name || ''),
+          h('td', { 'data-no-translate': '' }, row.number || ''),
+          h('td', { 'data-no-translate': '' }, row.size || ''),
+          h('td', null,
+            row.check ? h('span', { class: 'badge badge-danger' }, `Not found in the text as written: ${row.check}`) : null,
+            row.check && row.note ? ' ' : null, row.note ? h('span', { 'data-no-translate': '' }, row.note) : null)))))
+      : h('p', { class: 'hint' }, r.status === 'failed'
+        ? 'The model gave no reading. The tool read this list its own way instead.' : 'No players were found in this text.');
+    replace(body,
+      h('div', { class: 'drawer-actions' }, deleteBtn),
+      h('div', { class: 'result-stack' },
+        r.status === 'failed' && r.error ? callout('error', r.error) : null,
+        promptBlock('Pasted text', r.text || ''),
+        section('What the table got', table),
+        Array.isArray(r.notes) && r.notes.length ? section('Notes about the list', bulletList(r.notes)) : null,
+        section('The call', specList([
+          ['Model', modelLabel(r.provider, r.model)],
+          ['Sizes of the chart', (r.sizes || []).join(', ')],
+          ['Notes written in', r.lang === 'bn' ? 'Bangla' : 'English'],
+          ['Lines', r.lines], ['Players', r.players],
+          ['Input tokens', tokensIn ? fmtInt(tokensIn) : ''], ['Output tokens', used.output_tokens ? fmtInt(used.output_tokens) : ''],
+          ['Took', typeof r.seconds === 'number' ? `${r.seconds} s` : ''], ['Request', r.request_id],
+        ])),
+        r.prompt && (r.prompt.system || r.prompt.user) ? h('details', { class: 'vector-export' },
+          h('summary', null, icon('eye'), 'Prompt sent', icon('chevron', 'chev')),
+          h('div', { class: 'result-stack', style: { padding: '12px' } },
+            promptBlock('System prompt', r.prompt.system || ''), promptBlock('User prompt', r.prompt.user || ''))) : null,
+        r.answer ? h('details', { class: 'vector-export' },
+          h('summary', null, icon('layers'), 'The model’s answer', icon('chevron', 'chev')),
+          h('div', { class: 'result-stack', style: { padding: '12px' } },
+            promptBlock('Answer', JSON.stringify(r.answer, null, 2)))) : null));
+  }
+
   /* ---------- detail drawer ---------- */
-  async function openJob(jobId) {
+  async function openJob(jobId, kind) {
+    if (kind === 'naam_list') {
+      openReading(jobId);
+      return;
+    }
     const titleId = uid('drawer-title');
     const dlg = h('dialog', { class: 'drawer', 'aria-labelledby': titleId });
     const title = h('h2', { class: 'drawer-title', id: titleId }, 'Job details');
@@ -256,6 +383,11 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     try {
       job = await api.job(jobId);
     } catch (err) {
+      if (lists && err.status === 404) { // an id from a link may be a player list's, which is no job
+        closeDialog(dlg);
+        openReading(jobId);
+        return;
+      }
       replace(body, callout('error', err.message));
       return;
     }

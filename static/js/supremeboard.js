@@ -73,10 +73,11 @@ async function showHistory() {
   }
 }
 
-/** A job's whole view (the History drawer), from any row that names a job. */
-async function openJob(jobId) {
+/** A job's whole view (the History drawer), from any row that names a job. `kind`: what the row knows the job
+ * to be (a player list read for the Naam-Nambar Tool is kept apart from the jobs). */
+async function openJob(jobId, kind) {
   try {
-    (await ensureHistory()).open(jobId);
+    (await ensureHistory()).open(jobId, kind);
   } catch (err) {
     toast(err.message, { kind: 'error' });
   }

@@ -621,6 +621,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # -- API -------------------------------------------------------------------
 
     features = {"naam_nambar": False}  # set once its routes are added (below, after the job routes)
+    # what gives the admin dashboard jobs that are kept outside the job store (the Naam-Nambar Tool has some of its
+    # own): each is called with the report's start (UTC, "" for all) and this machine's name
+    report_jobs: list = []
 
     @app.get("/api/health")
     async def health() -> dict:
@@ -687,6 +690,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if is_limited(request):  # the middleware already refuses it; this keeps it so if the routes ever widen
             raise limited_refusal(request)
         report = await asyncio.to_thread(manager.usage_report, days)
+        for more in report_jobs:
+            report["jobs"] += await asyncio.to_thread(more, report.get("since") or "", report.get("machine") or "server")
+        if report_jobs:
+            report["jobs"].sort(key=lambda j: j["id"], reverse=True)
         taka = taka_since(since_of(days))
         report["tokens"] = {"enabled": book.enabled, "prices": book.prices.as_dict() if book.enabled else None,
                             "clients": [{"slug": slug, "name": name, "balance": book.balance(slug),
@@ -1629,7 +1636,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             on_start.append(add_naam_routes(app, settings=settings, manager=manager, store=store, clients=clients,
                                             is_demo=is_demo, is_partner=is_partner, client_login=client_login,
-                                            cpu=manager._cpu_sem))
+                                            cpu=manager._cpu_sem, report_jobs=report_jobs))
             features["naam_nambar"] = True
             log.info("naam-nambar: the Naam-Nambar Tool is on")
         except Exception:
