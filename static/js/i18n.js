@@ -750,7 +750,10 @@ const BN = new Map(Object.entries({
   'No players were found in that list.': 'এই লিস্টে কোনো প্লেয়ার পাওয়া যায়নি।',
   'Paste the list into the box first.': 'আগে বক্সে লিস্টটি পেস্ট করুন।',
   // a size may be written in Bangla too (the owner, 2026-12-03)
-  'Copy the players from Excel or Google Sheets and paste them above, or upload the file. Columns: name, number, size. A size can be written in English or in Bangla: XL, এক্সএল, ডাবল এক্সএল.': 'Excel বা Google Sheets থেকে প্লেয়ারদের কপি করে উপরে পেস্ট করুন, অথবা ফাইলটি আপলোড করুন। কলাম: নাম, নাম্বার, সাইজ। সাইজ ইংরেজিতে বা বাংলায় লেখা যায়: XL, এক্সএল, ডাবল এক্সএল।',
+  // the owner's words (2026-12-04), under the paste box: "jevabe khushi player der size information paste korun, amra sort kore felbo"
+  'Paste the players’ size information any way you like; we will sort it out.': 'যেভাবে খুশি প্লেয়ারদের সাইজ ইনফরমেশন পেস্ট করুন, আমরা সর্ট করে ফেলবো।',
+  // a row read from a list typed any way, a part of which is not in that text as written (app/naamnumbertool/players.py, read_check)
+  'Compare this row with the customer\'s message: a part of it was not found there as written.': 'এই সারিটি কাস্টমারের মেসেজের সাথে মিলিয়ে দেখুন: এর একটি অংশ মেসেজে হুবহু পাওয়া যায়নি।',
   'You can correct any cell here.': 'যেকোনো ঘর এখানেই ঠিক করতে পারবেন।',
   // printing only some players of the list (the owner, 2026-12-03)
   'You can correct any cell here. Take the tick off a player to leave them out of the print file.': 'যেকোনো ঘর এখানেই ঠিক করতে পারবেন। কোনো প্লেয়ারকে প্রিন্ট ফাইল থেকে বাদ দিতে তার টিক তুলে দিন।',

@@ -129,6 +129,9 @@ class Settings(BaseSettings):
     # puts it on every client's page as well (the owner, 2026-12-02: "for now only be in demo, in no other client,
     # even in local")
     naam_nambar_clients: bool = False
+    # ...and the Claude model that the tool's own code (app/naamnumbertool/) may use, when the Anthropic key is there.
+    # JERSEY_NAAM_LIST_MODEL= (empty): none
+    naam_list_model: str = "claude-haiku-5-5"
     # the Dashboard counts nothing from before this date or time (ISO, e.g. 2026-11-08 = midnight on this machine's
     # clock); empty = everything. The owner's Mac's .env sets 2026-11-08; the online server shows everything
     dashboard_since: str = ""

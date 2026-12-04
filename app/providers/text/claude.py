@@ -38,6 +38,11 @@ class ClaudeBriefWriter:
     async def analyze_reference(self, req: BriefRequest) -> ReferenceAnalysis:
         return await self._parse(req, ReferenceAnalysis, REFERENCE_CHECK_EFFORT, "reference check")
 
+    async def parse(self, req: BriefRequest, output_format: type[T], *, effort: str, task: str) -> T:
+        """One structured-output call for a caller that brings its own prompts and answer format. `task` names the
+        answer in an error's sentence."""
+        return await self._parse(req, output_format, effort, task)
+
     def _request_kwargs(self, req: BriefRequest, output_format: type[pydantic.BaseModel], effort: str) -> dict:
         content: list[dict] = [
             {

@@ -403,11 +403,15 @@ export const api = {
     return request('GET', `${NAAM_API}/jobs?page=${seg(page)}`);
   },
 
-  /** POST /api/naam/players (multipart: text | file) -> {rows}: a pasted or uploaded player list as rows. */
-  naamPlayers({ text, file }) {
+  /** POST /api/naam/players (multipart: text | file, sizes, lang) -> {rows, bangla_numbers, notes}: a pasted or
+   * uploaded player list as rows. `sizes`: the chosen chart's size names; `lang`: the page's language, for what
+   * the reading notes; `notes`: what it says of the list as a whole (a row may carry `note` and `check`). */
+  naamPlayers({ text, file, sizes, lang }) {
     const form = new FormData();
     if (file) form.append('file', file, file.name || 'list.csv');
     else form.append('text', text || '');
+    form.append('sizes', (sizes || []).join(','));
+    form.append('lang', lang || '');
     return request('POST', `${NAAM_API}/players`, { form });
   },
 

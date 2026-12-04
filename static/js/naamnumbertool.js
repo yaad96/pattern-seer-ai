@@ -224,6 +224,8 @@ export async function initNaam(root, { page, keyPrefix }) {
   const state = {
     spec: merged(config.defaults, saved.spec),
     rows: Array.isArray(saved.rows) ? saved.rows.filter((row) => row && typeof row === 'object').slice(0, config.max_players) : [],
+    // what the reading of the pasted list said about it as a whole (the server's `notes`); the plan shows them
+    listNotes: Array.isArray(saved.notes) ? saved.notes.filter((note) => typeof note === 'string').slice(0, 12) : [],
     design: {
       mode: saved.mode === 'upload' ? 'upload' : 'job',
       jobId: typeof saved.jobId === 'string' ? saved.jobId : '',
@@ -253,7 +255,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   function remember() {
     const d = state.design;
     storage.set(KEY, {
-      spec: state.spec, rows: state.rows, mode: d.mode, jobId: d.jobId, uploadId: d.uploadId,
+      spec: state.spec, rows: state.rows, notes: state.listNotes, mode: d.mode, jobId: d.jobId, uploadId: d.uploadId,
       panelNames: d.orderId ? {} : Object.fromEntries(KINDS.filter((kind) => d.panels[kind]).map((kind) => [kind, d.panels[kind].name])),
     });
   }
@@ -483,12 +485,17 @@ export async function initNaam(root, { page, keyPrefix }) {
   async function readList(source) {
     setBusy(readBtn, true, 'Reading…');
     try {
-      const { rows, bangla_numbers: inBangla } = await api.naamPlayers(source);
+      // the list may be typed any way: the server sorts it out (app/naamnumbertool/reading.py), and says what the
+      // operator should know of it in the rows' `note` and `check` and in `notes`, which the plan then lists
+      const { rows, bangla_numbers: inBangla, notes } = await api.naamPlayers({
+        ...source, sizes: currentSet().sizes.map((entry) => entry.size), lang: document.documentElement.lang === 'bn' ? 'bn' : 'en',
+      });
       if (!rows.length) {
         toast('No players were found in that list.', { kind: 'warning' });
         return;
       }
       state.rows = rows;
+      state.listNotes = Array.isArray(notes) ? notes : [];
       paste.value = '';
       if (inBangla && state.spec.number.digits !== 'bangla') { // the numbers are printed as the list wrote them
         state.spec.number.digits = 'bangla';
@@ -523,6 +530,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     if (!state.rows.length) return;
     if (!await confirmDialog({ title: 'Clear the list?', message: 'Every player is removed from the list.', confirmLabel: 'Clear the list', danger: true })) return;
     state.rows = [];
+    state.listNotes = [];
     renderRows();
     changed();
   });
@@ -554,9 +562,10 @@ export async function initNaam(root, { page, keyPrefix }) {
     if (!state.rows.length) {
       replace(tableWrap);
       pickNote.hidden = true;
-      listNote.textContent = 'Copy the players from Excel or Google Sheets and paste them above, or upload the file. Columns: name, number, size. A size can be written in English or in Bangla: XL, এক্সএল, ডাবল এক্সএল.';
+      listNote.hidden = true;
       return;
     }
+    listNote.hidden = false;
     listNote.textContent = 'You can correct any cell here. Take the tick off a player to leave them out of the print file.';
     const body = h('tbody', null, state.rows.map((row, index) => {
       const pick = h('input', { type: 'checkbox', checked: !row.off, 'aria-label': 'Print this player' });
@@ -573,6 +582,7 @@ export async function initNaam(root, { page, keyPrefix }) {
           const input = h('input', { class: ['input', 'naam-cell', `naam-cell-${key}`], type: 'text', value: row[key] || '', 'aria-label': label, autocomplete: 'off', spellcheck: 'false' });
           input.addEventListener('input', () => {
             row[key] = input.value;
+            row.check = ''; // the operator has corrected the row: nothing is left to compare with the message
             changed();
           });
           return h('td', null, input);
@@ -1348,7 +1358,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     const seq = ++state.seq;
     status.textContent = 'Updating…';
     try {
-      const result = await api.naamPlan({ page, design: ref, rows: state.rows, skip: skipped(), spec: state.spec });
+      const result = await api.naamPlan({ page, design: ref, rows: state.rows, skip: skipped(), spec: state.spec, list_notes: state.listNotes });
       if (seq !== state.seq) return; // a newer change is already being worked out
       state.plan = result;
       syncDpi(result);
@@ -1425,6 +1435,7 @@ export async function initNaam(root, { page, keyPrefix }) {
       const item = await api.naamOrderGet(orderId, page);
       state.spec = merged(config.defaults, item.spec);
       state.rows = item.rows || [];
+      state.listNotes = [];
       for (const index of item.skip || []) { // the players that order left out
         if (state.rows[index]) state.rows[index].off = true;
       }
@@ -1544,7 +1555,9 @@ export async function initNaam(root, { page, keyPrefix }) {
           changeBtn))]),
       stepCard(2, 'Player list', [
         field('Team or order name', title),
-        h('div', { class: 'field' }, h('label', { class: 'field-label', for: paste.id }, 'Paste the list here'), paste),
+        // the owner's words (2026-12-04): "jevabe khushi player der size information paste korun, amra sort kore felbo"
+        h('div', { class: 'field' }, h('label', { class: 'field-label', for: paste.id }, 'Paste the list here'), paste,
+          h('p', { class: 'hint naam-paste-hint' }, 'Paste the players’ size information any way you like; we will sort it out.')),
         h('div', { class: 'naam-row' }, readBtn, h('label', { class: 'btn btn-sm', for: fileInput.id }, icon('upload'), 'Upload a file'), fileInput, addBtn, clearBtn),
         listNote, tableWrap, pickNote,
       ]),

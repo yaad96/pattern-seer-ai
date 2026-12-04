@@ -40,6 +40,8 @@ CLAUDE_PRICES: dict[str, dict[str, float]] = {
     "claude-sonnet-5-5": {"input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.1},
     "claude-sonnet-5": {"input": 2.0, "output": 10.0, "cache_write_5m": 2.5, "cache_write_1h": 4.0, "cache_read": 0.2},
     "claude-fable-5-1": {"input": 10.0, "output": 50.0, "cache_write_5m": 12.5, "cache_write_1h": 20.0, "cache_read": 0.25},
+    # for prompts of up to 100,000 tokens (a longer one costs five times as much; the app sends none). Read 2026-12-04
+    "claude-haiku-5-5": {"input": 0.1, "output": 0.5, "cache_write_5m": 0.125, "cache_write_1h": 0.2, "cache_read": 0.01},
 }
 CLAUDE_US_ONLY = 1.1  # usage.inference_geo "us"
 # A refusal that arrives before any output is billed only in these categories (stop_details.category).
