@@ -223,10 +223,14 @@ export async function initNaam(root, { page, keyPrefix }) {
   const [config] = await Promise.all([api.naamConfig(page), styles()]);
   const saved = storage.get(KEY, null) || {};
   const state = {
-    spec: merged(config.defaults, saved.spec),
-    rows: Array.isArray(saved.rows) ? saved.rows.filter((row) => row && typeof row === 'object').slice(0, config.max_players) : [],
+    spec: { ...merged(config.defaults, saved.spec), title: '' },
+    // the player list and the order's name are never saved: they belong to the panel they were begun for, and a
+    // freshly loaded page, like a newly chosen panel, starts with an empty table (the owner, 2026-12-04: "when a new
+    // panel is chosen, why do we still have all the old rows? It would make the clients confused")
+    rows: [],
     // what the reading of the pasted list said about it as a whole (the server's `notes`); the plan shows them
-    listNotes: Array.isArray(saved.notes) ? saved.notes.filter((note) => typeof note === 'string').slice(-LIST_NOTES) : [],
+    listNotes: [],
+    listFor: null, // the design the list was begun for (designMark)
     design: {
       mode: saved.mode === 'upload' ? 'upload' : 'job',
       // never saved: on a freshly loaded page no panel job is chosen, so "Finalize Panel" is off until one is picked
@@ -258,7 +262,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   function remember() {
     const d = state.design;
     storage.set(KEY, {
-      spec: state.spec, rows: state.rows, notes: state.listNotes, mode: d.mode, uploadId: d.uploadId,
+      spec: { ...state.spec, title: '' }, mode: d.mode, uploadId: d.uploadId,
       panelNames: d.orderId ? {} : Object.fromEntries(KINDS.filter((kind) => d.panels[kind]).map((kind) => [kind, d.panels[kind].name])),
     });
   }
@@ -291,6 +295,24 @@ export async function initNaam(root, { page, keyPrefix }) {
     if (design.orderId) return { order_id: design.orderId };
     const panels = KINDS.filter((kind) => design.panels[kind]);
     return design.uploadId && panels.length ? { upload_id: design.uploadId, panels } : null;
+  }
+
+  /** What the design is, to tell whether the list in the table was begun for it: the panel job, the earlier order,
+   * or each uploaded panel's own upload. */
+  function designMark() {
+    if (design.mode === 'job') return { job: design.jobId };
+    if (design.orderId) return { order: design.orderId };
+    return { panels: Object.fromEntries(KINDS.filter((kind) => design.panels[kind]).map((kind) => [kind, design.panels[kind].v])) };
+  }
+
+  /** Whether a list begun for the design `was` is the design `now`'s too. Uploaded panels are the same design while
+   * none of them was replaced by another file: one added or taken away changes nothing. */
+  function sameDesign(was, now) {
+    if (!was) return false;
+    if ('job' in now || 'job' in was) return now.job === was.job;
+    if ('order' in now || 'order' in was) return now.order === was.order;
+    const shared = Object.keys(was.panels).filter((kind) => kind in now.panels);
+    return shared.length > 0 && shared.every((kind) => was.panels[kind] === now.panels[kind]);
   }
 
   /** An uploaded panel's small preview (the server's own, about 1,000 px): the page never draws the full picture. */
@@ -445,6 +467,14 @@ export async function initNaam(root, { page, keyPrefix }) {
   const finalizeBtn = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, icon('check'), 'Finalize Panel');
   finalizeBtn.addEventListener('click', () => {
     if (!designRef() || sending.size) return;
+    const mark = designMark();
+    if (!sameDesign(state.listFor, mark)) { // another panel: its table starts empty, the order's name too
+      if (state.rows.length) toast('This is another panel, so the player list starts empty.', { kind: 'info' });
+      state.rows = [];
+      state.listNotes = [];
+      state.spec.title = '';
+    }
+    state.listFor = mark;
     design.final = true;
     build();
     plan();
@@ -1464,6 +1494,7 @@ export async function initNaam(root, { page, keyPrefix }) {
         design.panels = Object.fromEntries(item.design.panels.map((kind) => [kind, { name: '', v: 0 }]));
       }
       design.final = Boolean(designRef()); // the order's own panel, as it was finalized then
+      state.listFor = designMark(); // the list is that panel's
       remember();
       build(); // the whole form again, from the order's settings
       plan();

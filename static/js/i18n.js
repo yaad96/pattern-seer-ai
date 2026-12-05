@@ -749,6 +749,8 @@ const BN = new Map(Object.entries({
   'Every player is removed from the list.': 'লিস্ট থেকে সব প্লেয়ার মুছে যাবে।',
   'No players were found in that list.': 'এই লিস্টে কোনো প্লেয়ার পাওয়া যায়নি।',
   'Paste the list into the box first.': 'আগে বক্সে লিস্টটি পেস্ট করুন।',
+  // another panel starts with an empty table (the owner, 2026-12-04)
+  'This is another panel, so the player list starts empty.': 'এটি অন্য প্যানেল, তাই প্লেয়ার লিস্ট খালি থেকে শুরু হচ্ছে।',
   // a list that is read is added to the rows that are there (the owner, 2026-12-04)
   'One player was added to the list.': 'লিস্টে 1 জন প্লেয়ার যোগ হয়েছে।',
   // a size may be written in Bangla too (the owner, 2026-12-03)
