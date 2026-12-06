@@ -198,6 +198,7 @@ function s(tag, attrs, ...children) {
 /** `saved` laid over `defaults`, key by key, keeping only values of the default's own type (a stale or damaged
  * saved state can't break the form, and a setting added later gets its default). */
 function merged(defaults, saved) {
+  if (defaults === null) return typeof saved === 'number' ? saved : null; // a number that may be left out (a text's `left`)
   if (Array.isArray(defaults)) return Array.isArray(saved) ? saved.slice() : defaults.slice();
   if (defaults && typeof defaults === 'object') {
     const out = {};
@@ -370,8 +371,10 @@ export async function initNaam(root, { page, keyPrefix }) {
     });
   }
 
+  const inchFields = []; // the fields that show a share of the plan in inches (see inchInput)
   /** Something changed: keep it, and (once a panel is finalized) work the plan out again a moment later. */
   function changed() {
+    syncInches();
     remember();
     if (!state.design.final) return;
     clearTimeout(state.timer);
@@ -839,6 +842,37 @@ export async function initNaam(root, { page, keyPrefix }) {
     },
   });
 
+  // Three settings of the lettering are shares in the plan: how wide a text may be (of its piece's width), the space
+  // between letters and the smallest size of a long name (both of the letter height). The page shows and takes them
+  // in inches (the owner, 2026-12-06: "should all be in inches. The clients dont know much about percentage"): what
+  // is typed is turned into the share, and a field follows when what it is a share of changes (the letter height,
+  // dragged on the mock jersey; the size chart). The inches are those of the largest size, as the heights are.
+  // (`inchFields`, the list of these fields, is declared above `changed`, which brings them up to date.)
+  function refWidth() {
+    const sizes = currentSet().sizes;
+    const ref = sizes.find((entry) => entry.size === state.spec.ref_size) || sizes.reduce((a, b) => (b.body[0] > a.body[0] ? b : a));
+    return ref.body[0];
+  }
+  function inchInput({ read, write, step, places }) {
+    const show = () => String(Number(read().toFixed(places)));
+    const input = inputEl({ type: 'number', value: show(), min: 0, step, inputmode: 'decimal' });
+    input.addEventListener('change', () => {
+      const value = Number(input.value);
+      if (input.value.trim() !== '' && Number.isFinite(value) && value >= 0) write(value);
+      input.value = show();
+      changed();
+    });
+    inchFields.push({ input, show });
+    return input;
+  }
+  function syncInches() {
+    for (const entry of inchFields) {
+      if (document.activeElement !== entry.input) entry.input.value = entry.show();
+    }
+  }
+  /** A share of `whole` kept as a percentage within the plan's own limits, from what was typed in inches. */
+  const share = (inches, whole, limits) => Math.round(within(whole > 0 ? inches / whole * 100 : 0, limits) * 1000) / 1000;
+
   /** What the names' card and the numbers' card share: the switch, then the font, the colours and the widest width.
    * Each card has its own colour and a sample at the right of its header, so that the two are told apart at a glance
    * (the owner, 2026-12-02: "visibly more separated and distinct"). Where they stand and how tall they are is set on
@@ -879,12 +913,24 @@ export async function initNaam(root, { page, keyPrefix }) {
       digits && digits.el,
       h('div', { class: 'field-grid' },
         field('Font', font),
-        field('Widest (% of the piece)', numberInput(style, 'max_width', { min: 10, max: 100, step: 1 })),
+        field('Widest (inches)', inchInput({
+          read: () => style.max_width / 100 * refWidth(),
+          write: (inches) => { style.max_width = share(inches, refWidth(), [10, 100]); },
+          step: 0.1, places: 1,
+        }), 'On the largest size. Smaller sizes get the same share of their own width.'),
         field('Colour', colourInput(style, 'fill')),
         field('Outline colour', colourInput(style, 'stroke')),
         field('Outline width (inches)', numberInput(style, 'stroke_width', { min: 0, max: 1, step: 0.01 }), '0 = no outline'),
-        isName ? field('Letter spacing (%)', numberInput(style, 'tracking', { min: 0, max: 60, step: 1 })) : null,
-        isName ? h('div', { class: 'span-2' }, field('Smallest size for a long name (%)', numberInput(style, 'min_scale', { min: 20, max: 100, step: 5 }),
+        isName ? field('Letter spacing (inches)', inchInput({
+          read: () => style.tracking / 100 * style.height,
+          write: (inches) => { style.tracking = share(inches, style.height, [0, 60]); },
+          step: 0.01, places: 2,
+        })) : null,
+        isName ? h('div', { class: 'span-2' }, field('Smallest letter height for a long name (inches)', inchInput({
+          read: () => style.min_scale / 100 * style.height,
+          write: (inches) => { style.min_scale = share(inches, style.height, [20, 100]); },
+          step: 0.1, places: 1,
+        }),
           'A long name is printed smaller, down to this. Below it the name is squeezed, with a warning.')) : null),
       isName ? upper.el : null,
     ], {
@@ -1003,7 +1049,8 @@ export async function initNaam(root, { page, keyPrefix }) {
         // the plan to stay on this piece, is set by where it stands
         const asSet = !text.fit && Math.abs(text.top - style.top * k) < 0.02;
         const top = low && asSet ? style.top : within(tenth((low ? text.top : text.base - drawn * factor) / k), TOP);
-        place(`translate(${middle} ${anchor}) scale(${factor}) translate(${-middle} ${-anchor})`);
+        const pivot = typeof style.left === 'number' ? bx0 : middle; // a text that begins at a set place keeps its left end
+        place(`translate(${pivot} ${anchor}) scale(${factor}) translate(${-pivot} ${-anchor})`);
         next = { top, height };
       }
 
@@ -1024,6 +1071,7 @@ export async function initNaam(root, { page, keyPrefix }) {
         for (const key of ['top', 'height']) {
           if (placeInputs[text.what][key]) placeInputs[text.what][key].value = style[key];
         }
+        syncInches();
         remember();
         plan(); // at once: the preview shows the new place as soon as the mouse is let go
       }
@@ -1096,15 +1144,30 @@ export async function initNaam(root, { page, keyPrefix }) {
       height.setAttribute('aria-label', what === 'name' ? 'Names: letter height (inches)' : 'Numbers: letter height (inches)');
       top.setAttribute('aria-label', what === 'name' ? 'Names: from the top edge (inches)' : 'Numbers: from the top edge (inches)');
       placeInputs[what] = { height, top };
-      return h('tr', null, h('th', { scope: 'row' }, label), h('td', null, height), h('td', null, top));
+      // where the letters begin, from the piece's left edge; left empty, the text stands in the middle of the back
+      // (the owner, 2026-12-06). The server that does not know it yet has no such setting, and gets no field
+      const left = 'left' in style ? inputEl({ type: 'number', value: style.left === null ? '' : style.left, min: 0, max: 60, step: 0.1, inputmode: 'decimal' }) : null;
+      if (left) {
+        left.setAttribute('aria-label', what === 'name' ? 'Names: from the left edge (inches)' : 'Numbers: from the left edge (inches)');
+        left.addEventListener('change', () => {
+          const value = Number(left.value);
+          style.left = left.value.trim() === '' || !Number.isFinite(value) ? null : Math.min(60, Math.max(0, Math.round(value * 10) / 10));
+          left.value = style.left === null ? '' : style.left;
+          changed();
+        });
+      }
+      return h('tr', null, h('th', { scope: 'row' }, label), h('td', null, height), h('td', null, top), left ? h('td', null, left) : null);
     };
+    const leftCol = 'left' in state.spec.name;
     return stepCard(step, 'Place and size of the name and number', [
       stageTag, stageEl,
       h('p', { class: 'hint' }, 'Drag the name or the number up or down to move it. Drag a corner to make it larger or smaller. When you let go, the preview shows the result.'),
-      h('p', { class: 'hint' }, 'Both always stay in the middle of the back, and every size gets them at the same place from its top edge. A smaller size is shorter: where there is no room for that, they are moved to stay on the piece. You can also type the exact values:'),
-      h('table', { class: 'naam-place' },
-        h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, 'Letter height (inches)'), h('th', { scope: 'col' }, 'From the top edge (inches)'))),
+      h('p', { class: 'hint' }, 'Both stay in the middle of the back unless you say where they begin, and every size gets them at the same place from its top edge. A smaller size is shorter: where there is no room for that, they are moved to stay on the piece. You can also type the exact values:'),
+      h('table', { class: ['naam-place', leftCol && 'has-left'] },
+        h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, 'Letter height (inches)'), h('th', { scope: 'col' }, 'From the top edge (inches)'),
+          leftCol ? h('th', { scope: 'col' }, 'From the left edge (inches)') : null)),
         h('tbody', null, row('name', 'Names'), row('number', 'Numbers'))),
+      leftCol ? h('p', { class: 'hint' }, 'From the left edge: how far from the jersey’s left edge the name or the number begins. Leave it empty to keep it in the middle of the back.') : null,
       scaleWithSize.el,
     ]);
   }
@@ -1493,8 +1556,8 @@ export async function initNaam(root, { page, keyPrefix }) {
       const tag = planData.tags && planData.tags[piece.tag]; // a face-to-face sheet: the size on the piece's hem
       if (tag) {
         const clip = `url(#${clips.get(piece.shape)})`;
-        group.appendChild(s('rect', { x: tag.box[0], y: tag.box[1], width: tag.box[2], height: tag.box[3], fill: tag.fill, class: 'naam-tag', 'clip-path': clip }));
-        group.appendChild(s('path', { d: tag.d, fill: tag.ink, class: 'naam-tag', 'clip-path': clip }));
+        group.appendChild(s('rect', { x: tag.box[0], y: tag.box[1], width: tag.box[2], height: tag.box[3], fill: tag.fill, class: 'naam-hem', 'clip-path': clip }));
+        group.appendChild(s('path', { d: tag.d, fill: tag.ink, class: 'naam-hem', 'clip-path': clip }));
       }
       svg.appendChild(group);
       if (piece.label) {
@@ -1752,6 +1815,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     renderRows();
     syncSet();
     // the cards whose controls read the settings are made again (after an earlier order was opened)
+    inchFields.length = 0; // the cards are made anew: so are their fields
     const letters = [fontsCard(), lettersCard(4, 'name'), lettersCard(5, 'number'), placeCard(6)];
     const live = state.spec.layout;
     upper.input.checked = state.spec.name.upper;

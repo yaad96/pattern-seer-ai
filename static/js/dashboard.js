@@ -57,6 +57,8 @@ function typeOf(job) {
   if (job.kind === 'design') return { key: 'design', label: 'Design from description' };
   // a player list read for the Naam-Nambar Tool: kept by that tool, not in the job store (the report adds them)
   if (job.kind === 'naam_list') return { key: 'naam_list', label: 'Player list' };
+  // ...and a print file made there: no paid call, so no cost (the owner, 2026-12-06: the tool's jobs on the dashboards)
+  if (job.kind === 'naam_order') return { key: 'naam_order', label: 'Print file (names and numbers)' };
   return { key: job.mode || 'recreate', label: MODES[job.mode] || job.mode || 'Recreate from image' };
 }
 
@@ -634,8 +636,9 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       parts.push(h('div', { class: 'dash-sub' }, items));
     } else if (job.kind === 'design' && job.refine) {
       parts.push(h('div', { class: 'dash-sub' }, 'Refinement'));
-    } else if (job.kind === 'naam_list' && typeof job.players === 'number') {
-      parts.push(h('div', { class: 'dash-sub' }, plural(job.players, 'player', 'players')));
+    } else if ((job.kind === 'naam_list' || job.kind === 'naam_order') && typeof job.players === 'number') {
+      parts.push(h('div', { class: 'dash-sub' }, plural(job.players, 'player', 'players'),
+        job.kind === 'naam_order' && (job.formats || []).length ? h('span', { 'data-no-translate': '' }, ` · ${job.formats.join(', ')}`) : null));
     }
     return h('td', null, parts);
   }
@@ -658,7 +661,8 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
     const callsBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost', 'aria-expanded': String(open) },
       icon('chevron', open ? 'chev is-open' : 'chev'), `Calls (${r.calls.length})`);
     callsBtn.disabled = !r.calls.length;
-    const openBtn = !job.deleted && (job.machine || report.machine) === report.machine && onOpenJob
+    // (a print file of the Naam-Nambar Tool has no page in History: it is in that tool's own Orders list)
+    const openBtn = !job.deleted && job.kind !== 'naam_order' && (job.machine || report.machine) === report.machine && onOpenJob
       ? h('button', { type: 'button', class: 'btn btn-sm btn-ghost', onClick: () => onOpenJob(job.id, job.kind) }, 'Details') : null;
     const cost = costCell(s, !job.cost_recorded && r.made);
     const main = h('tr', { class: ['dash-job', open && 'is-open'] },
@@ -758,7 +762,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       for (const c of r.calls) {
         const k = c.tokens || {};
         lines.push([r.day, callTime(c), r.job.machine || report.machine, r.job.id, r.job.chat || '',
-          r.job.kind === 'design' ? 'design' : r.job.kind === 'naam_list' ? 'player_list' : r.job.mode,
+          r.job.kind === 'design' ? 'design' : r.job.kind === 'naam_list' ? 'player_list' : r.job.kind === 'naam_order' ? 'print_file' : r.job.mode,
           (r.job.panels || []).join('+'), r.job.mode === 'panels' ? r.job.back : '', r.job.demo ? 'yes' : 'no', r.job.client || '',
           tokensHere ? r.job.tokens ?? '' : '', r.job.deleted ? 'yes' : 'no', c.purpose,
           c.panel, c.provider, c.model, c.size, c.status, c.attempt, c.trigger, c.latency_s,

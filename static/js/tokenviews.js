@@ -127,7 +127,27 @@ function messagesTable(msgs, onOpen) {
       h('td', null, statusBadge(job.status))), job, onOpen))));
 }
 
+/** A job of the Naam-Nambar Tool in these tables (the owner, 2026-12-06): a player list that was read, or a print
+ * file that was made. What it was and whether it worked: nothing is charged for one, and what it cost to make is on
+ * the head admin's own dashboard alone. */
+function toolRow(job, ids, client) {
+  const list = job.kind === 'naam_list';
+  return h('tr', null,
+    h('td', { class: 'nowrap' }, fmtDateTime(job.created_at), ids ? h('div', { class: 'dash-id', 'data-no-translate': '' }, job.id) : null),
+    client ? h('td', { 'data-no-translate': '' }, whose(job)) : null,
+    h('td', null, h('span', { class: 'muted' }, '–')),
+    h('td', null, h('div', { class: 'cb-parts' },
+      h('span', { class: 'cb-part' }, h('span', null, list ? 'Naam-Nambar Tool: player list read' : 'Naam-Nambar Tool: print file')),
+      typeof job.players === 'number' ? h('span', { class: 'cb-part' }, h('span', null, 'Players'), ' ', h('strong', { 'data-no-translate': '' }, String(job.players))) : null,
+      job.title ? h('span', { class: 'cb-part', 'data-no-translate': '' }, job.title) : null,
+      (job.formats || []).map((format) => h('span', { class: 'cb-part', 'data-no-translate': '' }, format)))),
+    h('td', { class: 'num' }, h('span', { class: 'muted' }, 'Free')),
+    h('td', null, job.deleted ? h('span', { class: 'badge badge-danger' }, 'Deleted') : statusBadge(job.status)),
+    h('td', null));
+}
+
 function jobRow(job, ids, client, onOpen) {
+  if (job.kind === 'naam_list' || job.kind === 'naam_order') return toolRow(job, ids, client);
   const thumb = picture(job);
   const parts = job.running
     ? planned(job).map((item) => h('span', { class: 'cb-part' }, h('span', null, TOKEN_ITEMS[item] || 'Image')))

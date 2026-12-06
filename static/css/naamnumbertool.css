@@ -108,6 +108,7 @@
 .naam-place thead th { font-weight: 600; text-align: left; vertical-align: bottom; color: var(--text); }
 .naam-place tbody th { font-weight: 700; text-align: left; color: var(--text); }
 .naam-place tr > :first-child { width: 72px; }
+.naam-place.has-left tr > :first-child { width: 58px; } /* three fields in a row: a little more room for each */
 .naam-paste { min-height: 96px; font-family: var(--font-mono); font-size: 12.5px; white-space: pre; overflow: auto; }
 .naam-table-wrap { max-height: 420px; overflow: auto; }
 .naam-table-wrap:empty { display: none; }

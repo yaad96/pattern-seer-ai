@@ -624,6 +624,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # what gives the admin dashboard jobs that are kept outside the job store (the Naam-Nambar Tool has some of its
     # own): each is called with the report's start (UTC, "" for all) and this machine's name
     report_jobs: list = []
+    # ...and what gives the token dashboards such jobs (a customer's own dashboard, the partner's, the head admin's
+    # Jobs tab): each is called with a client's slug (None: the demo login) and the period's start (UTC, "" for all),
+    # and gives rows shaped as job_row's, with no tokens and nothing of what a job cost to make
+    token_rows: list = []
 
     @app.get("/api/health")
     async def health() -> dict:
@@ -1077,6 +1081,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if slug not in client_names():
             raise HTTPException(404, "No such client.")
         rows, entries = await client_rows(slug, "")
+        for more in token_rows:
+            rows += await asyncio.to_thread(more, slug, "")
+        if token_rows:
+            rows.sort(key=lambda r: r["id"], reverse=True)
         changes = [e for e in entries if e.get("type") != "charge"]
         return {
             "enabled": book.enabled, "client": slug, "charged": own is not None,
@@ -1127,9 +1135,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         rows: list[dict] = []
         for slug in ([] if client == DEMO_JOBS else [client] if client else list(names)):
             mine, _ = await client_rows(slug, since)
+            for more in token_rows:
+                mine += await asyncio.to_thread(more, slug, since)
             rows += [{**row, "client": slug, "client_name": names[slug]} for row in mine]
         if client in ("", DEMO_JOBS):
             rows += await demo_rows(since)
+            for more in token_rows:
+                rows += [{**row, "client": None, "client_name": DEMO_NAME, "demo": True}
+                         for row in await asyncio.to_thread(more, None, since)]
         rows.sort(key=lambda r: r["id"], reverse=True)
         return {"days": days, "jobs": rows, "clients": [{"slug": slug, "name": name} for slug, name in names.items()]}
 
@@ -1636,7 +1649,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
             on_start.append(add_naam_routes(app, settings=settings, manager=manager, store=store, clients=clients,
                                             is_demo=is_demo, is_partner=is_partner, client_login=client_login,
-                                            cpu=manager._cpu_sem, report_jobs=report_jobs))
+                                            cpu=manager._cpu_sem, report_jobs=report_jobs,
+                                            token_rows=token_rows))
             features["naam_nambar"] = True
             log.info("naam-nambar: the Naam-Nambar Tool is on")
         except Exception:
