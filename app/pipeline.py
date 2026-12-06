@@ -45,7 +45,7 @@ from app.prompts import (
     build_refine_prompt,
 )
 from app.prompts.builder import build_reference_check_prompt
-from app.prompts.descriptors import PANEL_PRINT_IN
+from app.prompts.descriptors import PANEL_PRINT_IN, panel_print_in
 from app.providers.base import ImageGenRequest, ImageGenResult, ImageProvider, InputImage, ModelInfo, ProviderError
 from app.providers.registry import ProviderRegistry
 from app.providers.text.base import BriefRequest, BriefWriter
@@ -216,11 +216,22 @@ def combined_layout(sizes: list[tuple[float, float]]) -> tuple[float, float, lis
     return width, height, [(shift, height - front_h), (shift + front_w + gap_x, height - back_h), (shift + sleeve_x, 0.0)]
 
 
-def panel_ratio(panel: str) -> str:
-    """The image model's aspect ratio for a panel: its print size reduced, e.g. 25 x 34 in -> "25:34"."""
-    width, height = PANEL_PRINT_IN[panel]
+def panel_ratio(panel: str, sleeve_length: str = "half") -> str:
+    """The image model's aspect ratio for a panel: its print size reduced, e.g. 25 x 34 in -> "25:34". A sleeve's
+    goes by its length: 12:7 for a half sleeve, 6:7 for a full one."""
+    width, height = panel_print_in(panel, sleeve_length)
     step = math.gcd(width, height)
     return f"{width // step}:{height // step}"
+
+
+def variant_print_in(variant: VariantInfo) -> tuple[int, int] | None:
+    """A panel's print size in inches, told by the proportions it was made in (a sleeve is a half sleeve or a full
+    one). None for a panel of an earlier kind or shape: those are not today's full-bleed blocks."""
+    if variant.panel in PANEL_PRINT_IN:
+        for length in ("half", "full"):
+            if variant.aspect_ratio == panel_ratio(variant.panel, length):
+                return panel_print_in(variant.panel, length)
+    return None
 
 
 def file_stem(variant: VariantInfo) -> str:
@@ -543,7 +554,7 @@ class JobManager:
             )
             if panels:  # as the job sends it: the first panel asked for (usually the front), at its exact ratio
                 first = options.panels[0]
-                resolved.aspect_ratio = panel_ratio(first)
+                resolved.aspect_ratio = panel_ratio(first, options.sleeve_length)
                 pair = build_panel_prompt(
                     options, panel=first, aspect_ratio=resolved.aspect_ratio, has_front_reference=False,
                     back_picture=first == "back",
@@ -603,8 +614,9 @@ class JobManager:
         if back_from_picture and back_image is None:
             raise JobError("Add the back picture, or answer that the back is the same as the front.", 400)
         full = image  # panels: the sleeve and the reference check see the whole picture, not just the front crop
-        if opts.front_crop:
-            image = imgio.crop_fraction(image, opts.front_crop)
+        front_cut = bool(opts.front_crop or opts.front_crop_angle)  # a box, a turned box, or the whole picture turned
+        if front_cut:
+            image = imgio.crop_turned(image, opts.front_crop, opts.front_crop_angle)
         resolved = self._resolve(
             opts.provider,
             opts.model,
@@ -630,20 +642,20 @@ class JobManager:
             self.store.write_file(job.id, "input_1.png", original)
             job.inputs = ["input_1.png"]
             reference = InputImage(data=model_input, mime_type=imgio.image_mime(model_input), label="reference", source="input_1.png")
-            if opts.front_crop:  # keep the upload the crop was taken from (not a job input: input_1.png is what was used)
+            if front_cut:  # keep the upload the crop was taken from (not a job input: input_1.png is what was used)
                 self.store.write_file(job.id, "input_full.png", await asyncio.to_thread(imgio.to_png_bytes, full))
             if panels:
                 whole_reference = reference
-                if opts.front_crop and opts.panels != ["sleeve"]:  # a sleeve asked for alone is drawn from its own box
+                if front_cut and opts.panels != ["sleeve"]:  # a sleeve asked for alone is drawn from its own box
                     whole_input = await asyncio.to_thread(
                         imgio.prepare_model_input, full, max_long_edge=self.settings.model_input_long_edge
                     )
                     whole_reference = InputImage(data=whole_input, mime_type=imgio.image_mime(whole_input), label="reference", source="input_full.png")
                 back_reference = None
                 if back_from_picture:
-                    if opts.back_crop:  # the back box; keep the full back upload as well (not a job input)
+                    if opts.back_crop or opts.back_crop_angle:  # the back box; keep the full back upload as well (not a job input)
                         self.store.write_file(job.id, "input_full_2.png", await asyncio.to_thread(imgio.to_png_bytes, back_image))
-                        back_image = imgio.crop_fraction(back_image, opts.back_crop)
+                        back_image = imgio.crop_turned(back_image, opts.back_crop, opts.back_crop_angle)
                     self.store.write_file(job.id, "input_2.png", await asyncio.to_thread(imgio.to_png_bytes, back_image))
                     job.inputs.append("input_2.png")
                     back_input = await asyncio.to_thread(
@@ -652,9 +664,9 @@ class JobManager:
                     back_reference = InputImage(data=back_input, mime_type=imgio.image_mime(back_input), label="back_reference", source="input_2.png")
                 sleeve_reference = None  # the client's own sleeve picture (its box), for a sleeve made with other panels
                 if sleeve_image is not None and "sleeve" in opts.panels and len(opts.panels) > 1:
-                    if opts.sleeve_crop:
+                    if opts.sleeve_crop or opts.sleeve_crop_angle:
                         self.store.write_file(job.id, "input_full_3.png", await asyncio.to_thread(imgio.to_png_bytes, sleeve_image))
-                        sleeve_image = imgio.crop_fraction(sleeve_image, opts.sleeve_crop)
+                        sleeve_image = imgio.crop_turned(sleeve_image, opts.sleeve_crop, opts.sleeve_crop_angle)
                     self.store.write_file(job.id, "input_3.png", await asyncio.to_thread(imgio.to_png_bytes, sleeve_image))
                     job.inputs.append("input_3.png")
                     sleeve_input = await asyncio.to_thread(
@@ -663,7 +675,7 @@ class JobManager:
                     sleeve_reference = InputImage(data=sleeve_input, mime_type=imgio.image_mime(sleeve_input), label="sleeve_reference", source="input_3.png")
                 for variant, (panel, label) in zip(job.variants, chosen):
                     variant.panel, variant.label = panel, label
-                    variant.aspect_ratio = panel_ratio(panel)  # exact: 25:34 bodies, 12:7 sleeve
+                    variant.aspect_ratio = panel_ratio(panel, opts.sleeve_length)  # exact: 25:34 bodies, 12:7 sleeve (6:7 a full one)
                 first = job.variants[0]  # the front, or the first panel asked for; its prompt represents the job
                 job.aspect_ratio = first.aspect_ratio
                 first_prompt = self._panel_prompt(opts, first, has_front_reference=False, back_picture=first.panel == "back")
@@ -1102,7 +1114,7 @@ class JobManager:
 
     def _print_size(self, variant: VariantInfo) -> tuple[int, int] | None:
         """Pixel size of a panel at its print size and print_dpi (25 x 34 in at 300 dpi = 7500 x 10200 px)."""
-        size = PANEL_PRINT_IN.get(variant.panel or "")
+        size = variant_print_in(variant) or PANEL_PRINT_IN.get(variant.panel or "")  # a full sleeve by its proportions
         if size is None:
             return None
         return size[0] * self.settings.print_dpi, size[1] * self.settings.print_dpi
@@ -1510,7 +1522,7 @@ class JobManager:
         if variant.status != "failed":
             raise JobError("Only a failed image can be generated again.", 409)
         old = "This job was made by an older version of the app, so it cannot be generated again. Make it again instead."
-        if variant.panel and (variant.panel not in PANEL_PRINT_IN or variant.aspect_ratio != panel_ratio(variant.panel)):
+        if variant.panel and variant_print_in(variant) is None:
             raise JobError(old, 409)  # shaped panels (3:4, 1:1) or a 4-/5-panel set: today's prompts would not match
         try:
             opts = RecreateOptions.model_validate(job.options)
@@ -1879,8 +1891,7 @@ class JobManager:
         if req.preset == "raster":
             # today's panels: the model output at 150 dpi on the print page, not the 76 MP print PNG (~250 MB EPS);
             # older shaped panels (other ratios) keep their own final PNG, like any other image
-            current = variant.panel in PANEL_PRINT_IN and variant.aspect_ratio == panel_ratio(variant.panel)
-            panel_in = PANEL_PRINT_IN[variant.panel] if current else None
+            panel_in = variant_print_in(variant)
             if panel_in:
                 data = self.store.read_file(job_id, variant.raw or "")
             else:
@@ -2098,7 +2109,7 @@ class JobManager:
         for v in job.variants:
             if v.status != "succeeded" or not v.raw or v.raw not in files:
                 continue
-            if v.png and v.png != v.raw and v.panel in PANEL_PRINT_IN and v.aspect_ratio == panel_ratio(v.panel):
+            if v.png and v.png != v.raw and variant_print_in(v) is not None:
                 out.append((v.index, None, (v.png,)))
             for key, asset in v.vectors.items():
                 out.append((v.index, key, tuple(n for n in (asset.eps, asset.svg, asset.pdf)

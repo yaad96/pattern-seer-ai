@@ -108,8 +108,9 @@ function createUploadSlot({ maxMb, dropTitle, addedText, decorate, onAccept, onC
   return { el, state, accept, render, focus: () => (state.file ? preview.querySelector('button') : dropzone).focus() };
 }
 
-const WHOLE = { l: 0, t: 0, r: 1, b: 1 };
+const WHOLE = { l: 0, t: 0, r: 1, b: 1, a: 0 }; // a: how far the box is turned, in degrees clockwise
 const MIN_CROP = 0.05; // RecreateOptions: the smallest crop side, as a fraction of the picture
+const TURN_MAX = 45; // RecreateOptions: how far a crop box may be turned, either way
 const CROP_PRESETS = [
   ['Whole picture', WHOLE],
   ['Left half', { l: 0, t: 0, r: 0.5, b: 1 }],
@@ -121,27 +122,47 @@ const clamp = (v, lo, hi) => Math.min(hi, Math.max(lo, v));
  * A crop box over a picture: the blue "Front" box (kind 'front') or the orange "Back" box (kind 'back'). Drag it to
  * move, drag a corner to resize; arrow keys move it (Shift+arrows resize). value() is RecreateOptions.front_crop /
  * back_crop: null for the whole picture.
+ *
+ * The box can be turned about its own middle, for a jersey that lies at an angle in its photo (the owner, 2026-12-06):
+ * the round handle at its top edge, or Alt+arrow keys. angle() is RecreateOptions.front_crop_angle and its like: the
+ * server turns the picture upright under the box before it cuts. `turns` false (a server that does not know the
+ * setting yet): no handle, and the box stays upright.
  */
 const CROP_NAMES = { front: 'Front', back: 'Back', sleeve: 'Sleeve' };
-const cropAria = (kind) => `${CROP_NAMES[kind]} crop box: drag to move, drag a corner to resize; arrow keys move it, Shift+arrow keys resize it`;
+const cropAria = (kind, turns) => (turns
+  ? `${CROP_NAMES[kind]} crop box: drag to move, drag a corner to resize, drag the round handle to turn; arrow keys move it, Shift+arrow keys resize it, Alt+arrow keys turn it`
+  : `${CROP_NAMES[kind]} crop box: drag to move, drag a corner to resize; arrow keys move it, Shift+arrow keys resize it`);
 
-function createCrop(kind) {
+function createCrop(kind, { turns = true } = {}) {
   const box = { ...WHOLE };
   const tag = h('span', { class: 'crop-tag' }, CROP_NAMES[kind]);
-  const frame = h('div', { class: ['crop-box', `is-${kind}`], tabindex: '0', role: 'group', 'aria-label': cropAria(kind) },
-    tag, ['nw', 'ne', 'sw', 'se'].map((corner) => h('span', { class: `crop-handle is-${corner}`, dataset: { corner } })));
-  // The picture outside the box is dimmed, so the part that will be used stands out (lighter while dragging).
-  const shades = ['top', 'bottom', 'left', 'right'].map((side) => h('div', { class: `crop-shade is-${side}`, 'aria-hidden': 'true' }));
+  const frame = h('div', { class: ['crop-box', `is-${kind}`], tabindex: '0', role: 'group', 'aria-label': cropAria(kind, turns) },
+    tag, ['nw', 'ne', 'sw', 'se'].map((corner) => h('span', { class: `crop-handle is-${corner}`, dataset: { corner } })),
+    turns ? h('span', { class: 'crop-turn', title: 'Turn the box', 'aria-hidden': 'true' }) : null);
+  // The picture outside the box is dimmed, so the part that will be used stands out (lighter while dragging): one
+  // layer over the whole picture with the box, turned or not, cut out of it.
+  const shade = h('div', { class: 'crop-shade', 'aria-hidden': 'true' });
   let drag = null;
+  let pic = null; // the picture under the box: its proportions make a true rectangle of the box's fractions
+  const rad = (deg) => deg * Math.PI / 180;
+
+  /** The picture's width over its height, as shown. */
+  function aspect() {
+    const stage = frame.parentElement;
+    const shown = stage ? stage.getBoundingClientRect() : null;
+    if (shown && shown.width > 0 && shown.height > 0) return shown.width / shown.height;
+    return pic && pic.naturalWidth && pic.naturalHeight ? pic.naturalWidth / pic.naturalHeight : 1;
+  }
 
   function place() {
     const pct = (v) => `${v * 100}%`;
-    Object.assign(frame.style, { left: pct(box.l), top: pct(box.t), width: pct(box.r - box.l), height: pct(box.b - box.t) });
-    const [top, bottom, left, right] = shades;
-    Object.assign(top.style, { left: '0', top: '0', width: '100%', height: pct(box.t) });
-    Object.assign(bottom.style, { left: '0', top: pct(box.b), width: '100%', height: pct(1 - box.b) });
-    Object.assign(left.style, { left: '0', top: pct(box.t), width: pct(box.l), height: pct(box.b - box.t) });
-    Object.assign(right.style, { left: pct(box.r), top: pct(box.t), width: pct(1 - box.r), height: pct(box.b - box.t) });
+    Object.assign(frame.style, { left: pct(box.l), top: pct(box.t), width: pct(box.r - box.l), height: pct(box.b - box.t), transform: box.a ? `rotate(${box.a}deg)` : '' });
+    // the box's corners as fractions of the picture: it is turned about its middle, on the picture's true proportions
+    const k = aspect();
+    const [cx, cy, hw, hh] = [(box.l + box.r) / 2 * k, (box.t + box.b) / 2, (box.r - box.l) / 2 * k, (box.b - box.t) / 2];
+    const [cos, sin] = [Math.cos(rad(box.a)), Math.sin(rad(box.a))];
+    const hole = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => `${pct((cx + sx * hw * cos - sy * hh * sin) / k)} ${pct(cy + sx * hw * sin + sy * hh * cos)}`);
+    shade.style.clipPath = `polygon(evenodd, 0 0, 100% 0, 100% 100%, 0 100%, 0 0, ${hole.join(', ')}, ${hole[0]})`;
   }
 
   function move(next, corner) {
@@ -163,9 +184,39 @@ function createCrop(kind) {
     place();
   }
 
+  /** A corner of a turned box pulled by (dx, dy) screen pixels on a picture shown w by h: the opposite corner stays
+   * where it is, and the box keeps its turn. A pull that would take the box's upright shape off the picture is
+   * not followed. */
+  function resizeTurned(corner, start, dx, dy, w, h) {
+    const [sx, sy] = [corner.includes('e') ? 1 : -1, corner.includes('s') ? 1 : -1];
+    const [cos, sin] = [Math.cos(rad(start.a)), Math.sin(rad(start.a))];
+    const [cx, cy, hw, hh] = [(start.l + start.r) / 2 * w, (start.t + start.b) / 2 * h, (start.r - start.l) / 2 * w, (start.b - start.t) / 2 * h];
+    const fixed = [cx - sx * hw * cos + sy * hh * sin, cy - sx * hw * sin - sy * hh * cos];
+    const pulled = [cx + sx * hw * cos - sy * hh * sin + dx, cy + sx * hw * sin + sy * hh * cos + dy];
+    // the pulled corner as seen along the box's own two sides, from the corner that stays
+    const along = [(pulled[0] - fixed[0]) * cos + (pulled[1] - fixed[1]) * sin, -(pulled[0] - fixed[0]) * sin + (pulled[1] - fixed[1]) * cos];
+    const min = MIN_CROP + 0.001;
+    const [nw, nh] = [Math.max(min * w, sx * along[0]), Math.max(min * h, sy * along[1])];
+    const middle = [fixed[0] + sx * nw / 2 * cos - sy * nh / 2 * sin, fixed[1] + sx * nw / 2 * sin + sy * nh / 2 * cos];
+    const next = { l: (middle[0] - nw / 2) / w, r: (middle[0] + nw / 2) / w, t: (middle[1] - nh / 2) / h, b: (middle[1] + nh / 2) / h };
+    if (next.l < 0 || next.t < 0 || next.r > 1 || next.b > 1) return;
+    Object.assign(box, next);
+    place();
+  }
+
+  function turnTo(degrees) {
+    const a = clamp(Math.round(degrees * 2) / 2, -TURN_MAX, TURN_MAX);
+    box.a = Math.abs(a) < 1.5 ? 0 : a; // close to upright is upright
+    place();
+  }
+
   frame.addEventListener('pointerdown', (e) => {
     const stage = frame.parentElement.getBoundingClientRect();
-    drag = { corner: e.target.dataset.corner || '', x: e.clientX, y: e.clientY, start: { ...box }, w: stage.width, h: stage.height };
+    const turning = turns && e.target.classList.contains('crop-turn');
+    drag = {
+      corner: turning ? '' : e.target.dataset.corner || '', turning, x: e.clientX, y: e.clientY, start: { ...box }, w: stage.width, h: stage.height,
+      cx: stage.left + (box.l + box.r) / 2 * stage.width, cy: stage.top + (box.t + box.b) / 2 * stage.height,
+    };
     frame.focus({ preventScroll: true });
     frame.parentElement.classList.add('is-dragging');
     frame.setPointerCapture(e.pointerId);
@@ -173,10 +224,20 @@ function createCrop(kind) {
   });
   frame.addEventListener('pointermove', (e) => {
     if (!drag) return;
-    const dx = (e.clientX - drag.x) / drag.w;
-    const dy = (e.clientY - drag.y) / drag.h;
+    if (drag.turning) { // the handle stands over the box's middle: straight up from the middle is no turn
+      let a = Math.atan2(e.clientY - drag.cy, e.clientX - drag.cx) * 180 / Math.PI + 90;
+      if (a > 180) a -= 360;
+      turnTo(a);
+      return;
+    }
     const s = drag.start;
     const c = drag.corner;
+    if (c && s.a) {
+      resizeTurned(c, s, e.clientX - drag.x, e.clientY - drag.y, drag.w, drag.h);
+      return;
+    }
+    const dx = (e.clientX - drag.x) / drag.w;
+    const dy = (e.clientY - drag.y) / drag.h;
     move({
       l: s.l + (!c || c.includes('w') ? dx : 0), r: s.r + (!c || c.includes('e') ? dx : 0),
       t: s.t + (!c || c.includes('n') ? dy : 0), b: s.b + (!c || c.includes('s') ? dy : 0),
@@ -193,17 +254,21 @@ function createCrop(kind) {
     const d = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] }[e.key];
     if (!d) return;
     e.preventDefault();
-    if (e.shiftKey) move({ ...box, r: box.r + d[0], b: box.b + d[1] }, 'se');
+    if (e.altKey) {
+      if (turns && d[0]) turnTo(box.a + Math.sign(d[0]) * (Math.abs(box.a) < 1.5 ? 2 : 1)); // a degree at a time, past the catch at upright
+    } else if (e.shiftKey) move({ ...box, r: box.r + d[0], b: box.b + d[1] }, 'se');
     else move({ l: box.l + d[0], r: box.r + d[0], t: box.t + d[1], b: box.b + d[1] }, '');
   });
 
   return {
     wrap(img) {
+      pic = img;
+      if (!img.complete || !img.naturalWidth) img.addEventListener('load', place, { once: true });
       place();
-      return h('div', { class: 'crop-stage' }, img, shades, frame);
+      return h('div', { class: 'crop-stage' }, img, shade, frame);
     },
     set(next) {
-      Object.assign(box, next);
+      Object.assign(box, { a: 0 }, next);
       place();
     },
     reset() {
@@ -217,25 +282,28 @@ function createCrop(kind) {
       frame.classList.remove('is-front', 'is-back', 'is-sleeve');
       frame.classList.add(`is-${next}`);
       tag.textContent = CROP_NAMES[next];
-      frame.setAttribute('aria-label', cropAria(next));
+      frame.setAttribute('aria-label', cropAria(next, turns));
     },
     value() {
       const whole = box.l <= 0 && box.t <= 0 && box.r >= 1 && box.b >= 1;
       return whole ? null : [box.l, box.t, box.r, box.b].map((v) => Math.round(v * 10000) / 10000);
     },
+    /** How far the box is turned, in degrees clockwise; 0 when it is upright. */
+    angle: () => Math.round(box.a * 10) / 10,
   };
 }
 
 /** The quick picks under a picture (whole / left half / right half) for one crop box, and its hint. */
-function createCropTools(crop, kind, hintText) {
+function createCropTools(crop, kind, hintText, turns = true) {
   const hint = h('p', { class: 'hint' }, hintText);
+  const turnHint = turns ? h('p', { class: 'hint' }, 'If the jersey lies at an angle, turn the box with the round handle at its top edge, so that the box stands as the jersey does.') : null;
   const dot = h('span', { class: ['crop-dot', `is-${kind}`], 'aria-hidden': 'true' });
   const name = h('span', null, CROP_NAMES[kind]);
   const el = h('div', { class: 'crop-tools' },
     h('div', { class: 'crop-quick' },
       h('span', { class: 'crop-quick-label' }, dot, name),
       CROP_PRESETS.map(([label, box]) => h('button', { type: 'button', class: 'btn btn-sm', onClick: () => crop.set(box) }, label))),
-    hint);
+    hint, turnHint);
   return {
     el,
     hint,
@@ -289,8 +357,10 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
     split: true,
     onChange: syncSides,
   });
-  const crop = createCrop('front');
-  const backCrop = createCrop('back');
+  // a crop box turns only where the server knows what to do with its angle (an older server would cut it upright)
+  const turns = 'front_crop_angle' in defaults;
+  const crop = createCrop('front', { turns });
+  const backCrop = createCrop('back', { turns });
   const front = createUploadSlot({
     maxMb, dropTitle: 'Drop a jersey photo or mockup here', addedText: 'Reference image added',
     decorate: (img) => crop.wrap(img),
@@ -309,9 +379,9 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
   const SAME_HINT = 'If the picture shows both the front and the back, drag the blue box around the front only. The AI then sees more of the jersey’s detail.';
   const BACK_HINT = 'If the picture shows more than the back, drag the orange box around the back only. The AI then sees more of its detail.';
   const SLEEVE_HINT = 'Drag the green box around the part of the picture to use for the sleeve, or keep the whole picture.';
-  const frontTools = createCropTools(crop, 'front', SAME_HINT);
+  const frontTools = createCropTools(crop, 'front', SAME_HINT, turns);
   const cropTools = frontTools.el;
-  const backTools = createCropTools(backCrop, 'back', 'Drag the orange box around the back jersey.');
+  const backTools = createCropTools(backCrop, 'back', 'Drag the orange box around the back jersey.', turns);
   const backMethod = segmented({
     legend: 'Back',
     options: [{ value: 'mirror', label: 'Mirror of the front' }, { value: 'copy', label: 'Copy of the front' }],
@@ -341,12 +411,12 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
      (`image`, front_crop), a back of its own as back_image, and a sleeve made with other panels as sleeve_image
      (sleeve_crop). */
   const cust = customer ? (() => {
-    const sleeveCrop = createCrop('sleeve');
+    const sleeveCrop = createCrop('sleeve', { turns });
     const sleeve = createUploadSlot({
       maxMb, dropTitle: 'Drop the sleeve picture here', addedText: 'Sleeve picture added',
       decorate: (img) => sleeveCrop.wrap(img), onAccept: () => sleeveCrop.reset(), onChange: syncSides, paste: false,
     });
-    const sleeveTools = createCropTools(sleeveCrop, 'sleeve', SLEEVE_HINT);
+    const sleeveTools = createCropTools(sleeveCrop, 'sleeve', SLEEVE_HINT, turns);
     const backSource = segmented({
       legend: 'Back',
       options: [{ value: 'image', label: 'Upload a picture (default)' }, { value: 'same', label: 'Front and back the same' }],
@@ -513,8 +583,24 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
     onChange: () => {
       generateLabel.textContent = generateText();
       syncSides();
+      syncSleeveLength();
     },
   }) : null;
+
+  // Production panels: the sleeve as a half sleeve, or as a full sleeve to the wrist with its cuff printed (the
+  // owner, 2026-12-06). There while a sleeve is among the panels to make, and only where the server knows the setting.
+  const sleeveLength = 'sleeve_length' in defaults ? segmented({
+    legend: 'Sleeve length',
+    options: [{ value: 'half', label: 'Half sleeve' }, { value: 'full', label: 'Full sleeve' }],
+    value: defaults.sleeve_length,
+    block: true,
+  }) : null;
+  if (sleeveLength) {
+    sleeveLength.el.appendChild(h('p', { class: 'hint' }, 'Full sleeve: the sleeve panel is made long, from the shoulder to the wrist, with the cuff printed on it (24 × 28 in). A picture of a half-sleeve jersey works too: its sleeve design is then continued down the arm by the AI.'));
+  }
+  function syncSleeveLength() {
+    if (sleeveLength) sleeveLength.el.hidden = mode.value !== 'panels' || !chosen().includes('sleeve');
+  }
 
   const removals = {};
   const removeField = h('fieldset', { class: 'fieldset field' },
@@ -578,12 +664,13 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
     generateLabel.textContent = generateText();
     output.hideAspect(mode.value === 'panels');
     if (panelPick) panelPick.el.hidden = mode.value !== 'panels';
+    syncSleeveLength();
     seamless.setDisabled(!isPattern);
     seamless.hintEl.textContent = isPattern
       ? 'Make the pattern repeat without visible seams.'
       : 'Only available for “Pattern only” output.';
     output.lockPrint(mode.value === 'panels',
-      'Panels are always made at their 3XL print size at 300 dpi: front and back 25 × 34 in, sleeve 24 × 14 in.');
+      'Panels are always made at their 3XL print size at 300 dpi: front and back 25 × 34 in, sleeve 24 × 14 in (a full sleeve 24 × 28 in).');
     syncBackground();
     syncSides();
   }
@@ -619,8 +706,11 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
       // panels: the back from its own picture, or the front mirrored / copied (other output types ignore it)
       back: m === 'panels' && differentBack() ? 'image' : backMethod.value,
       front_crop: crop.value(),
+      front_crop_angle: crop.angle(),
       back_crop: m === 'panels' && differentBack() ? backCrop.value() : null,
+      back_crop_angle: m === 'panels' && differentBack() ? backCrop.angle() : 0,
       panels: m === 'panels' ? chosen() : defaults.panels, // unknown to a server older than this page: then dropped
+      sleeve_length: sleeveLength && m === 'panels' && chosen().includes('sleeve') ? sleeveLength.value : 'half',
     };
     for (const [key] of REMOVALS) values[key] = removals[key].checked;
     if (customer) { // each chosen panel's own picture and box (customerFiles)
@@ -628,10 +718,13 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
       const slots = customerSlots();
       const own = sel.includes('front') && sel.includes('back') && !backFromFront();
       values.front_crop = slots.length ? slots[0][2].value() : null;
+      values.front_crop_angle = slots.length ? slots[0][2].angle() : 0;
       // made from the front: mirrored (/customerep), or mirrored or copied as chosen (/panels)
       values.back = own ? 'image' : staff && backFromFront() ? backMethod.value : 'mirror';
       values.back_crop = own ? backCrop.value() : null;
+      values.back_crop_angle = own ? backCrop.angle() : 0;
       values.sleeve_crop = sel.includes('sleeve') && sel.length > 1 ? cust.sleeveCrop.value() : null;
+      values.sleeve_crop_angle = sel.includes('sleeve') && sel.length > 1 ? cust.sleeveCrop.angle() : 0;
       values.reference_check = false; // every panel comes from the client's own box; the labels are hidden here
     }
     return pickKnown(defaults, Object.assign(values, output.values()));
@@ -898,10 +991,10 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
   replace(root, h('div', { class: 'recreate-layout' },
     h('div', { class: 'recreate-form' },
       // the customer page asks which panels first, then one picture per panel
-      customer ? stepCard(1, 'What to make', [mode.el, panelPick && panelPick.el])
+      customer ? stepCard(1, 'What to make', [mode.el, panelPick && panelPick.el, sleeveLength && sleeveLength.el])
         : stepCard(1, 'Reference image', [sides.el, frontTitle, front.el, cropTools, backMethod.el, backPart]),
       customer ? stepCard(2, 'Reference image', [cust.partFront, cust.partBack, cust.partSleeve])
-        : stepCard(2, 'What to make', [mode.el, panelPick && panelPick.el]),
+        : stepCard(2, 'What to make', [mode.el, panelPick && panelPick.el, sleeveLength && sleeveLength.el]),
       cleanup,
       outputCard,
       h('div', { class: 'form-actions' }, promptBtn, generateBtn, readyHint, tokenHint)),

@@ -179,9 +179,32 @@ def test_design_with_attachment(client):
     assert client.get(f"/files/{job['id']}/attach_1.png").status_code == 200
 
 
+def test_panels_with_a_turned_crop_and_a_full_sleeve(client):
+    """A crop box turned for a jersey that lies at an angle, and the sleeve as a full sleeve (2026-12-06): the
+    reference is cut upright from under the turned box, and the sleeve is made and written 24 x 28 in."""
+    options = {"mode": "panels", "resolution": "1K", "front_crop": [0.25, 0.1, 0.75, 0.9], "front_crop_angle": 12.5,
+               "sleeve_length": "full"}
+    r = recreate(client, options, jersey_png((400, 500)))
+    assert r.status_code == 202, r.text
+    job = wait_for(client, r.json()["job_id"])
+    assert job["status"] == "succeeded", job
+    assert (job["options"]["front_crop_angle"], job["options"]["sleeve_length"]) == (12.5, "full")
+    panels = {v["panel"]: v for v in job["variants"]}
+    assert panels["sleeve"]["aspect_ratio"] == "6:7" and panels["front"]["aspect_ratio"] == "25:34"
+    assert (panels["sleeve"]["width"], panels["sleeve"]["height"]) == (24 * 300, 28 * 300)
+    assert (panels["front"]["width"], panels["front"]["height"]) == (25 * 300, 34 * 300)
+    used = Image.open(io.BytesIO(client.get(f"/files/{job['id']}/input_1.png").content))
+    assert used.size == (200, 400)  # the box's own size, upright: half the picture's width, four fifths of its height
+    assert client.get(f"/files/{job['id']}/input_full.png").status_code == 200  # the upload it was cut from is kept
+    half = wait_for(client, recreate(client, {"mode": "panels", "resolution": "1K"}).json()["job_id"])
+    sleeve = next(v for v in half["variants"] if v["panel"] == "sleeve")
+    assert (sleeve["aspect_ratio"], sleeve["width"], sleeve["height"]) == ("12:7", 24 * 300, 14 * 300)  # as it always was
+
+
 @pytest.mark.parametrize(
     ("options", "status"),
-    [("not json", 400), ("[1, 2]", 400), (json.dumps({"bogus": 1}), 422), (json.dumps({"mode": "nope"}), 422)],
+    [("not json", 400), ("[1, 2]", 400), (json.dumps({"bogus": 1}), 422), (json.dumps({"mode": "nope"}), 422),
+     (json.dumps({"front_crop_angle": 60}), 422), (json.dumps({"sleeve_length": "long"}), 422)],
 )
 def test_recreate_option_validation(client, options, status):
     r = client.post(

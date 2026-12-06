@@ -7,6 +7,7 @@ import logging
 import math
 from collections.abc import Sequence
 
+import numpy as np
 from PIL import Image, ImageCms, ImageOps, UnidentifiedImageError
 
 log = logging.getLogger("jersey.imaging")
@@ -150,6 +151,37 @@ def crop_fraction(img: Image.Image, box: tuple[float, float, float, float]) -> I
     left, top, right, bottom = box
     x0, y0 = round(left * width), round(top * height)
     return img.crop((x0, y0, max(x0 + 1, round(right * width)), max(y0 + 1, round(bottom * height))))
+
+
+def crop_turned(img: Image.Image, box: tuple[float, float, float, float] | None, angle: float) -> Image.Image:
+    """`img` cut to a box that is turned about its own middle: `box` as for crop_fraction (None: the whole picture),
+    `angle` in degrees clockwise as seen. The piece comes out upright: the picture is turned under the box, for a
+    jersey that lies at an angle in its photo. Where a corner of the turned box reaches past the picture, the
+    picture's edge is continued (its last row or column repeated), so that no block of a made-up colour comes in."""
+    box = box or (0.0, 0.0, 1.0, 1.0)
+    if abs(angle) < 0.05:
+        return crop_fraction(img, box)
+    if img.mode not in ("RGB", "RGBA", "L"):
+        img = img.convert("RGBA" if _has_alpha(img) else "RGB")
+    width, height = img.size
+    left, top, right, bottom = box
+    out_w, out_h = max(1, round((right - left) * width)), max(1, round((bottom - top) * height))
+    cx, cy = (left + right) / 2 * width, (top + bottom) / 2 * height
+    cos, sin = math.cos(math.radians(angle)), math.sin(math.radians(angle))
+    corners = [(cx + sx * out_w / 2 * cos - sy * out_h / 2 * sin, cy + sx * out_w / 2 * sin + sy * out_h / 2 * cos)
+               for sx in (-1, 1) for sy in (-1, 1)]
+    pad_left = max(0, math.ceil(-min(x for x, _ in corners)) + 2)
+    pad_top = max(0, math.ceil(-min(y for _, y in corners)) + 2)
+    pad_right = max(0, math.ceil(max(x for x, _ in corners) - width) + 2)
+    pad_bottom = max(0, math.ceil(max(y for _, y in corners) - height) + 2)
+    if pad_left or pad_top or pad_right or pad_bottom:
+        pixels = np.asarray(img)
+        pads = ((pad_top, pad_bottom), (pad_left, pad_right)) + ((0, 0),) * (pixels.ndim - 2)
+        img = Image.fromarray(np.pad(pixels, pads, mode="edge"), img.mode)
+        cx, cy = cx + pad_left, cy + pad_top
+    # an output point (u, v) is read from the picture at the box's middle plus (u, v) turned by the angle
+    coefficients = (cos, -sin, cx - out_w / 2 * cos + out_h / 2 * sin, sin, cos, cy - out_w / 2 * sin - out_h / 2 * cos)
+    return img.transform((out_w, out_h), Image.Transform.AFFINE, coefficients, resample=Image.Resampling.BICUBIC)
 
 
 def scaled_size(size: tuple[int, int], long_edge: int) -> tuple[int, int]:

@@ -82,6 +82,17 @@ class RecreateOptions(BaseModel):
     back_crop: tuple[float, float, float, float] | None = None
     # the box on the client's separate sleeve picture (/customerep: a sleeve made together with other panels)
     sleeve_crop: tuple[float, float, float, float] | None = None
+    # a crop box may be turned about its own middle, for a jersey that lies at an angle in its picture (the owner,
+    # 2026-12-06): degrees clockwise as seen, 0 = upright. The picture is turned upright under the box before it
+    # is cut (imaging.io.crop_turned), so the image model is given the jersey straight. An angle without a box
+    # turns the whole picture.
+    front_crop_angle: float = Field(0.0, ge=-45, le=45)
+    back_crop_angle: float = Field(0.0, ge=-45, le=45)
+    sleeve_crop_angle: float = Field(0.0, ge=-45, le=45)
+    # panels: the sleeve block is a half sleeve, or a full sleeve from the armhole to the wrist with its cuff printed
+    # (the owner, 2026-12-06). A full one is drawn whether the reference shows a long sleeve or a short one: a short
+    # sleeve's design is then continued down the arm (descriptors.panel_print_in has the two sizes)
+    sleeve_length: Literal["half", "full"] = "half"
     # panels: the AI reference check (labels, and the sleeve's wording). /customerep turns it off: there every panel
     # comes from a box the client drew, and the labels are hidden (saves one text call, about 3 cents, per job)
     reference_check: bool = True

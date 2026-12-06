@@ -604,7 +604,14 @@ dialog::backdrop { background: rgba(8, 11, 18, 0.55); }
 .crop-quick-label { display: inline-flex; align-items: center; gap: 6px; min-width: 64px; font-weight: 600; }
 .crop-dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); }
 .crop-box.is-back { --crop: #e8890c; } /* the back box is orange, the front box blue */
-.crop-shade { position: absolute; background: rgba(10, 13, 20, 0.62); pointer-events: none; transition: background 0.15s; }
+.crop-shade { position: absolute; inset: 0; background: rgba(10, 13, 20, 0.62); pointer-events: none; transition: background 0.15s; } /* one layer, the box cut out of it (clip-path, set by the script) */
+/* the handle that turns a crop box, for a jersey lying at an angle: a round knob inside the top edge, turning with the box */
+.crop-turn {
+  position: absolute; top: 8px; left: 50%; width: 24px; height: 24px; margin-left: -12px; display: grid; place-items: center;
+  border: 2px solid var(--crop); border-radius: 50%; background: #fff; cursor: grab; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+.crop-turn::before { content: '\21BB'; color: var(--crop); font-size: 15px; font-weight: 700; line-height: 1; pointer-events: none; }
+.crop-stage.is-dragging .crop-turn { cursor: grabbing; }
 .crop-stage.is-dragging .crop-shade { background: rgba(10, 13, 20, 0.22); } /* see the whole picture while adjusting */
 .crop-dot.is-back { background: #e8890c; }
 .crop-box.is-sleeve { --crop: #12a150; } /* a sleeve's box: green */

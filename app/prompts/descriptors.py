@@ -20,7 +20,14 @@ REMOVAL_TAGS = (
 PANEL_NAMES = {"front": "front body panel", "back": "back body panel", "sleeve": "sleeve panel"}
 # Each panel's 3XL print size in inches (width, height); the image model's canvas uses the same ratio.
 PANEL_PRINT_IN = {"front": (25, 34), "back": (25, 34), "sleeve": (24, 14)}
+# The sleeve as a full sleeve, from the armhole to the wrist: the same width, twice the length.
+FULL_SLEEVE_PRINT_IN = (24, 28)
 VISIBILITY_WORDS = {"full": "as shown in the reference", "partial": "visible part kept, rest completed", "none": "inferred"}
+
+
+def panel_print_in(panel: str, sleeve_length: str = "half") -> tuple[int, int]:
+    """A panel's 3XL print size in inches (width, height); the sleeve's goes by its length, "half" or "full"."""
+    return FULL_SLEEVE_PRINT_IN if panel == "sleeve" and sleeve_length == "full" else PANEL_PRINT_IN[panel]
 
 
 def _join(parts: list[str]) -> str:
@@ -45,7 +52,7 @@ def panel_line(
     back_picture: bool = False,
     anchor: str = "front",
 ) -> str:
-    width, height = PANEL_PRINT_IN[panel]
+    width, height = panel_print_in(panel, opts.sleeve_length)
     return _join([
         f"full-bleed {PANEL_NAMES[panel]} print block", f"{width} x {height} in",
         VISIBILITY_WORDS[visibility] if visibility else "", f"matching the {anchor} panel" if has_front_reference else "",

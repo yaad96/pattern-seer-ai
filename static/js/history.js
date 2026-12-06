@@ -80,6 +80,8 @@ const OPTION_LABELS = {
   player_number: 'Number', colors: 'Colours', use_brief_writer: 'Use the AI designer', brief_writer: 'Designer model',
   back: 'Back', front_crop: 'Front crop', back_crop: 'Back crop', panels: 'Panels',
   sleeve_crop: 'Sleeve crop', reference_check: 'AI reference check',
+  front_crop_angle: 'Front crop turned', back_crop_angle: 'Back crop turned', sleeve_crop_angle: 'Sleeve crop turned',
+  sleeve_length: 'Sleeve length',
 };
 const OPTION_CHOICES = {
   fidelity: [{ value: 'exact', label: 'Exact (same-to-same)' }, { value: 'clean', label: 'Clean up' }],
@@ -87,6 +89,7 @@ const OPTION_CHOICES = {
   text_policy: [{ value: 'as_described', label: 'As described' }, { value: 'none', label: 'No text or logos' }],
   brief_writer: [{ value: 'auto', label: 'Automatic' }],
   back: [{ value: 'mirror', label: 'Mirror of the front' }, { value: 'copy', label: 'Copy of the front' }, { value: 'image', label: 'Back picture' }],
+  sleeve_length: [{ value: 'half', label: 'Half sleeve' }, { value: 'full', label: 'Full sleeve' }],
 };
 const CATALOG_CHOICES = {
   mode: 'recreate_modes', render_style: 'render_styles', view: 'views', aspect_ratio: 'aspect_ratios',
@@ -101,11 +104,14 @@ function choicesFor(key) {
   return OPTION_CHOICES[key] || config.catalog[CATALOG_CHOICES[key]] || [];
 }
 
+const TURNED = ['front_crop_angle', 'back_crop_angle', 'sleeve_crop_angle']; // how far each crop box was turned
+
 function optionValue(key, value) {
   if (['front_crop', 'back_crop', 'sleeve_crop'].includes(key) && Array.isArray(value) && value.length === 4) { // l, t, r, b fractions
     const pct = (v) => Math.round(v * 100);
     return `${pct(value[0])}–${pct(value[2])}% × ${pct(value[1])}–${pct(value[3])}%`;
   }
+  if (TURNED.includes(key) && typeof value === 'number') return `${value}°`; // degrees clockwise
   const choice = choicesFor(key).find((c) => c.value === value);
   if (choice) return choice.label;
   if (value === true) return 'Yes';
@@ -126,9 +132,10 @@ function optionRows(options, forClient) {
   const panels = options && options.mode === 'panels';
   // back only means something for panels; panels have a fixed print size and fixed ratios, so their Print size and
   // Aspect ratio values are unused. Variants is hidden in the forms (always 1 since 2026-11-03), so it isn't listed.
-  const panelOnly = (key) => ['back', 'back_crop', 'panels', 'sleeve_crop', 'reference_check'].includes(key);
+  const panelOnly = (key) => ['back', 'back_crop', 'panels', 'sleeve_crop', 'reference_check', 'back_crop_angle', 'sleeve_crop_angle', 'sleeve_length'].includes(key);
   const unusedInPanels = (key) => key === 'print_long_edge' || key === 'aspect_ratio';
   const shown = Object.keys(options || {}).filter((key) => key !== 'variants' && !(forClient && CLIENT_HIDDEN_OPTIONS.has(key))
+    && !(TURNED.includes(key) && !options[key]) // a box that was not turned has no line of its own
     && (panelOnly(key) ? panels : !(panels && unusedInPanels(key))));
   return shown.map((key) => {
     const label = OPTION_LABELS[key] || key.replace(/_/g, ' ');
