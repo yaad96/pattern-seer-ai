@@ -207,6 +207,109 @@ function merged(defaults, saved) {
   return typeof saved === typeof defaults ? saved : defaults;
 }
 
+/** The settings a visit starts with. The face-to-face layout is the one the print shops work with (the owner,
+ * 2026-12-06), on sheets 64 inches wide and in the jersey's own size chart. So a browser that has not met these
+ * yet starts with that layout and that chart,
+ * whatever it had saved before; from then on what is chosen on the page is kept, as every setting is. `MET` is
+ * the mark such a browser keeps (`face` in its saved settings; `true` was the layout alone, before the chart). */
+const MET = 2;
+function firstLayout(spec, saved, config) {
+  if (saved.face === MET || !spec.layout || !('sheet_width' in spec.layout)) return spec;
+  spec.layout.mode = 'face';
+  if (config.pattern_sets.some((set) => set.id === 'jersey')) spec.pattern_set = 'jersey';
+  return spec;
+}
+
+/** One piece in a small picture of a layout, drawn in its own measure with the neck at its top edge and laid as the
+ * print file lays it: `turn` 1 a quarter turn clockwise, -1 the other way, 0 upright (geom.placing on the server).
+ * A back carries a name's bar and a number's block, a front a crest, so that the two tell apart without a word. */
+function diagramPiece(kind, x, y, w, h, turn = 0) {
+  const r = w * 0.16;
+  const marks = kind === 'back'
+    ? [s('rect', { x: w * 0.27, y: h * 0.2, width: w * 0.46, height: h * 0.07, class: 'naam-dia-ink' }),
+      s('rect', { x: w * 0.33, y: h * 0.34, width: w * 0.34, height: h * 0.26, class: 'naam-dia-ink' })]
+    : kind === 'front' ? [s('circle', { cx: w * 0.3, cy: h * 0.3, r: w * 0.09, class: 'naam-dia-ink' })] : [];
+  return s('g', {
+    transform: turn > 0 ? `matrix(0 1 -1 0 ${x + h} ${y})` : turn < 0 ? `matrix(0 -1 1 0 ${x} ${y + w})` : `translate(${x} ${y})`,
+  }, s('path', {
+    d: kind === 'sleeve' ? `M0 0H${w}V${h}H0Z` : `M0 0H${w / 2 - r}A${r} ${r} 0 0 0 ${w / 2 + r} 0H${w}V${h}H0Z`,
+    class: `naam-dia-${kind}`,
+  }), marks);
+}
+
+/** A small picture of what a choice of the layout does, for a reader who would rather look than read (the owner,
+ * 2026-12-06: "a diagram is worth thousand words ... so that less educated clients can understand"). `kind`: a
+ * layout (face, factory, pack), or where a face-to-face sheet keeps its empty width (edges, between, none). */
+function layoutDiagram(kind) {
+  const row = kind === 'edges' || kind === 'between' || kind === 'none';
+  const svg = s('svg', { viewBox: row ? '0 0 120 40' : '0 0 120 84', class: 'naam-dia', 'aria-hidden': 'true', focusable: 'false' });
+  const add = (el) => svg.appendChild(el);
+  const sheet = (x, y, w, h) => add(s('rect', { x, y, width: w, height: h, class: 'naam-dia-sheet' }));
+  const put = (...piece) => add(diagramPiece(...piece));
+  const empty = (x, y, w, h) => add(s('rect', { x, y, width: w, height: h, class: 'naam-dia-empty' }));
+  if (kind === 'face') {
+    // a file for each size: every player a row, the back and the front on their sides, the necks together
+    for (const [x, rows, size] of [[6, 3, 'M'], [66, 2, 'L']]) {
+      sheet(x, 5, 48, rows * 21 + 9);
+      for (let i = 0; i < rows; i += 1) {
+        put('back', x + 2, 5 + i * 21, 21, 22, 1);
+        put('front', x + 24, 5 + i * 21, 21, 22, -1);
+      }
+      add(s('text', { x: x + 3, y: 5 + rows * 21 + 6.8, class: 'naam-dia-text' }, size));
+    }
+  } else if (kind === 'factory') {
+    // one long sheet: each player's front and back upright side by side, then the sleeves
+    sheet(34, 4, 52, 76);
+    for (const y of [7, 34]) {
+      put('front', 38, y, 17, 24);
+      put('back', 59, y, 17, 24);
+    }
+    for (const x of [38, 50, 62, 74]) put('sleeve', x, 62, 10.5, 8);
+  } else if (kind === 'pack') {
+    // one sheet, shorter: every piece where it fits, some on their sides
+    sheet(34, 4, 52, 63);
+    put('front', 36, 6, 15, 21); put('back', 52, 6, 15, 21); put('front', 68, 6, 15, 21);
+    put('back', 36, 28, 15, 21, 1); put('front', 58, 28, 15, 21, 1);
+    put('back', 36, 44, 15, 21);
+    for (const [x, y] of [[52, 44], [64, 44], [52, 54], [64, 54]]) put('sleeve', x, y, 11, 9);
+  } else if (kind === 'none') {
+    // one row of a file that is only as wide as its two pieces: the roll (the dotted line) is wider than the file
+    add(s('rect', { x: 4, y: 4, width: 112, height: 32, class: 'naam-dia-roll' }));
+    sheet(14, 4, 92, 32);
+    put('back', 14, 5, 30, 46, 1);
+    put('front', 60, 5, 30, 46, -1);
+  } else {
+    // one row of a face-to-face sheet, and where its empty width is: at the two edges, or between the pieces
+    sheet(4, 4, 112, 32);
+    const apart = kind === 'between';
+    put('back', apart ? 4 : 14, 5, 30, 46, 1);
+    put('front', apart ? 70 : 60, 5, 30, 46, -1);
+    if (apart) empty(50, 5, 20, 30);
+    else { empty(4, 5, 10, 30); empty(106, 5, 10, 30); }
+  }
+  return svg;
+}
+
+/** A setting's choices once more as small pictures with a few words each, under the buttons that choose: the one
+ * chosen is marked, and a click on a picture chooses it too. `items`: [{value, title, text, picture}]. */
+function pictureChoices(items, choose) {
+  const buttons = items.map((item) => {
+    const button = h('button', { type: 'button', class: 'naam-explain-item' },
+      item.picture, h('strong', null, item.title), h('span', null, item.text));
+    button.addEventListener('click', () => choose(item.value));
+    return { button, value: item.value };
+  });
+  return {
+    el: h('div', { class: 'naam-explain' }, buttons.map((entry) => entry.button)),
+    mark(value) {
+      for (const entry of buttons) {
+        entry.button.classList.toggle('is-on', entry.value === value);
+        entry.button.setAttribute('aria-pressed', String(entry.value === value));
+      }
+    },
+  };
+}
+
 /** A numbered card of the form. `className`: a class of its own; `extra`: something for the right end of its header. */
 function stepCard(step, title, children, { className, extra } = {}) {
   const id = uid('card-title');
@@ -223,7 +326,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   const [config] = await Promise.all([api.naamConfig(page), styles()]);
   const saved = storage.get(KEY, null) || {};
   const state = {
-    spec: { ...merged(config.defaults, saved.spec), title: '' },
+    spec: { ...firstLayout(merged(config.defaults, saved.spec), saved, config), title: '' },
     // the player list and the order's name are never saved: they belong to the panel they were begun for, and a
     // freshly loaded page, like a newly chosen panel, starts with an empty table (the owner, 2026-12-04: "when a new
     // panel is chosen, why do we still have all the old rows? It would make the clients confused")
@@ -262,7 +365,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   function remember() {
     const d = state.design;
     storage.set(KEY, {
-      spec: { ...state.spec, title: '' }, mode: d.mode, uploadId: d.uploadId,
+      spec: { ...state.spec, title: '' }, mode: d.mode, uploadId: d.uploadId, face: MET, // face: see firstLayout
       panelNames: d.orderId ? {} : Object.fromEntries(KINDS.filter((kind) => d.panels[kind]).map((kind) => [kind, d.panels[kind].name])),
     });
   }
@@ -659,10 +762,10 @@ export async function initNaam(root, { page, keyPrefix }) {
 
   // ---------- 3. one's own fonts, 4. the names, 5. the numbers ----------
 
-  function numberInput(obj, key, { min, max, step }) {
-    const input = inputEl({ type: 'number', value: obj[key], min, max, step: step || 'any', inputmode: 'decimal' });
+  function numberInput(obj, key, { min, max, step, whole }) {
+    const input = inputEl({ type: 'number', value: obj[key], min, max, step: step || 'any', inputmode: whole ? 'numeric' : 'decimal' });
     input.addEventListener('change', () => {
-      const value = Number(input.value);
+      const value = whole ? Math.round(Number(input.value)) : Number(input.value);
       if (input.value.trim() !== '' && Number.isFinite(value)) obj[key] = Math.min(max, Math.max(min, value));
       input.value = obj[key];
       changed();
@@ -1069,7 +1172,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     const shape = segmented({
       legend: 'Each piece is printed as',
       options: [{ value: 'rect', label: 'A plain block' }, { value: 'outline', label: 'The sample outline' },
-        ...(base.shape === 'own' ? [{ value: 'own', label: 'The design’s own shape' }] : [])],
+        ...(base.shape === 'own' ? [{ value: 'own', label: base.own ? 'The design’s own shape' : 'The jersey’s cut shape' }] : [])],
       value: base.shape,
       block: true,
     });
@@ -1150,15 +1253,50 @@ export async function initNaam(root, { page, keyPrefix }) {
   });
   const mode = segmented({
     legend: 'Layout',
-    options: [{ value: 'factory', label: 'Factory layout' }, { value: 'pack', label: 'Pack by shape' }],
+    options: [{ value: 'face', label: 'Face to face, by size' }, { value: 'factory', label: 'Factory layout' }, { value: 'pack', label: 'Pack by shape' }],
     value: lay.mode,
     block: true,
-    hint: 'Factory layout: each player’s front and back side by side, then the sleeves. Pack by shape: every piece where it fits, to use less roll.',
-    onChange: (value) => {
-      lay.mode = value;
-      changed();
-    },
+    onChange: (value) => setMode(value),
   });
+  function setMode(value) {
+    lay.mode = value;
+    syncMode();
+    changed();
+  }
+  // what each layout is, as a small picture with a few words (the owner, 2026-12-06): they stand in the place of
+  // the one long sentence that explained all three
+  const modePictures = pictureChoices([
+    { value: 'face', title: 'Face to face, by size', picture: layoutDiagram('face'), text: 'One file for each size. Each player is one row: the back and the front lie on their sides, necks together.' },
+    { value: 'factory', title: 'Factory layout', picture: layoutDiagram('factory'), text: 'One long sheet. Each player’s front and back stand side by side, then the sleeves.' },
+    { value: 'pack', title: 'Pack by shape', picture: layoutDiagram('pack'), text: 'One long sheet. Every piece goes where it fits, to use less roll.' },
+  ], (value) => {
+    mode.value = value;
+    setMode(value);
+  });
+  mode.el.appendChild(modePictures.el);
+  // face to face: where the width that a row's two pieces leave of the sheet stays empty (the owner, 2026-12-06:
+  // "make the user choose where (in-between or in the edge) to put the empty/ spare spaces")
+  const spare = segmented({
+    legend: 'Empty space on the sheet',
+    options: [{ value: 'edges', label: 'At the two edges' }, { value: 'between', label: 'Between the two pieces' }, { value: 'none', label: 'No empty space' }],
+    value: lay.spare,
+    block: true,
+    onChange: (value) => setSpare(value),
+  });
+  function setSpare(value) {
+    lay.spare = value;
+    syncMode();
+    changed();
+  }
+  const sparePictures = pictureChoices([
+    { value: 'edges', title: 'At the two edges', picture: layoutDiagram('edges'), text: 'The two pieces meet in the middle of the sheet. The empty space is at its two edges.' },
+    { value: 'between', title: 'Between the two pieces', picture: layoutDiagram('between'), text: 'Each piece lies against its edge of the sheet. The empty space is between the two.' },
+    { value: 'none', title: 'No empty space', picture: layoutDiagram('none'), text: 'The file is only as wide as its two pieces. The printer software places it on the roll.' },
+  ], (value) => {
+    spare.value = value;
+    setSpare(value);
+  });
+  spare.el.appendChild(sparePictures.el);
   const order = segmented({
     legend: 'Order of the players',
     options: [{ value: 'list', label: 'As in the list' }, { value: 'size', label: 'By size' }],
@@ -1198,6 +1336,41 @@ export async function initNaam(root, { page, keyPrefix }) {
       changed();
     },
   });
+  // The number fields of the layout are made anew with the form (build), so that they show an earlier order's
+  // values after "Open again". Face to face (the print shops' own sheet, 2026-12-06) has two fields of its own, how
+  // many players one file holds and how wide every sheet is (64 inches, whatever the size: it stands where the
+  // roll's width stands for the other layouts), and no use for some of the others: it sorts by size itself, holds
+  // no sleeves, lays every piece on its side, and has nothing between its pieces (so no margin, no gap, no label
+  // under a piece).
+  const sizeFields = { perFile: null, sheet: null, roll: null, margin: null, gap: null, longest: null };
+  function makeSizeFields() {
+    sizeFields.perFile = field('Players in one file', numberInput(lay, 'per_file', { min: 1, max: 12, step: 1, whole: true }),
+      'How many players’ rows one file holds at most. A size with more players gets more files, the last one holding the rest. Sleeves are not in this layout.');
+    sizeFields.sheet = field('Sheet width (inches)', numberInput(lay, 'sheet_width', { min: 10, max: 130, step: 0.5 }),
+      'Every file is this wide, whatever the size.');
+    sizeFields.roll = field('Roll width (inches)', numberInput(lay, 'roll', { min: 10, max: 130, step: 0.5 }));
+    sizeFields.margin = field('Edge margin (inches)', numberInput(lay, 'margin', { min: 0, max: 5, step: 0.1 }));
+    sizeFields.gap = field('Gap between pieces (inches)', numberInput(lay, 'gap', { min: 0, max: 5, step: 0.1 }));
+    sizeFields.longest = field('Longest page (inches)', numberInput(lay, 'max_page', { min: 40, max: 200, step: 1 }), 'A long order is cut into pages of this length at most.');
+  }
+  const makeHint = h('p', { class: 'hint' });
+  function syncMode() {
+    const face = lay.mode === 'face';
+    if (sizeFields.perFile) sizeFields.perFile.hidden = !face;
+    // a file that is only as wide as its pieces has no sheet width to set
+    if (sizeFields.sheet) sizeFields.sheet.hidden = !face || lay.spare === 'none';
+    spare.el.hidden = !face || !('spare' in lay); // a server that does not know the choice yet has none to offer
+    modePictures.mark(lay.mode);
+    sparePictures.mark(lay.spare);
+    for (const el of [order.el, sleeves.el, turn.el, labels.el, sizeFields.roll, sizeFields.margin, sizeFields.gap, sizeFields.longest]) {
+      if (el) el.hidden = face;
+    }
+    const sleeve = pieces.el.querySelector('input[value="sleeve"]');
+    if (sleeve) sleeve.disabled = face;
+    makeHint.textContent = face
+      ? 'PDF: real size, one file for each sheet shown below; several sheets come together as one zip file. EPS: the same drawing, a file for each sheet, for Illustrator, CorelDRAW or a RIP that asks for EPS; many times larger than the PDF. The preview shows exactly what is in them.'
+      : 'PDF: real size, one page for each stretch of roll. EPS: the same drawing, one file for each page, for Illustrator, CorelDRAW or a RIP that asks for EPS; many times larger than the PDF. The preview shows exactly what is in them.';
+  }
   const mirror = switchEl({
     label: 'Mirror the print file',
     hint: 'Only when your RIP software does not mirror for transfer paper itself. The preview stays unmirrored.',
@@ -1297,9 +1470,14 @@ export async function initNaam(root, { page, keyPrefix }) {
         clips.set(piece.shape, uid('naam-clip'));
         defs.appendChild(s('clipPath', { id: clips.get(piece.shape) }, s('path', { d: shape })));
       }
-      // a turned piece lies a quarter turn clockwise, as in the print file; a picture of other proportions than its
-      // panel shows its middle ("slice"), which is what the print file holds (imaging.upscale_to_size)
-      const group = s('g', { transform: piece.turned ? `matrix(0 1 -1 0 ${piece.x + piece.h} ${piece.y})` : `translate(${piece.x} ${piece.y})` });
+      // a turned piece lies a quarter turn clockwise, as in the print file, or (the fronts of a face-to-face sheet)
+      // the other way: geom.placing on the server. A picture of other proportions than its panel shows its middle
+      // ("slice"), which is what the print file holds (imaging.upscale_to_size)
+      const turn = typeof piece.turn === 'number' ? piece.turn : (piece.turned ? 1 : 0);
+      const group = s('g', {
+        transform: turn > 0 ? `matrix(0 1 -1 0 ${piece.x + piece.h} ${piece.y})`
+          : turn < 0 ? `matrix(0 -1 1 0 ${piece.x} ${piece.y + piece.w})` : `translate(${piece.x} ${piece.y})`,
+      });
       const url = panelUrl(piece.kind);
       const [ax, ay, aw, ah] = piece.art;
       group.appendChild(url
@@ -1312,12 +1490,21 @@ export async function initNaam(root, { page, keyPrefix }) {
           'clip-path': `url(#${clips.get(piece.shape)})`,
         }));
       }
+      const tag = planData.tags && planData.tags[piece.tag]; // a face-to-face sheet: the size on the piece's hem
+      if (tag) {
+        const clip = `url(#${clips.get(piece.shape)})`;
+        group.appendChild(s('rect', { x: tag.box[0], y: tag.box[1], width: tag.box[2], height: tag.box[3], fill: tag.fill, class: 'naam-tag', 'clip-path': clip }));
+        group.appendChild(s('path', { d: tag.d, fill: tag.ink, class: 'naam-tag', 'clip-path': clip }));
+      }
       svg.appendChild(group);
       if (piece.label) {
         svg.appendChild(s('text', {
           x: piece.x, y: piece.y + (piece.turned ? piece.w : piece.h) + planData.label_gap + planData.label_h, 'font-size': planData.label_h * 1.3, class: 'naam-label',
         }, piece.label));
       }
+    }
+    if (sheet.foot) { // a face-to-face sheet says at its foot which size it holds
+      svg.appendChild(s('text', { x: sheet.foot.x, y: sheet.foot.y + sheet.foot.h, 'font-size': sheet.foot.h * 1.3, class: 'naam-label' }, sheet.foot.text));
     }
     return svg;
   }
@@ -1333,7 +1520,7 @@ export async function initNaam(root, { page, keyPrefix }) {
       sum.by_size.length ? stat('Sizes', sum.by_size.map((entry) => `${entry.size} × ${entry.count}`).join(', ')) : null,
       stat('Pieces', String(sum.pieces.front + sum.pieces.back + sum.pieces.sleeve)),
       sum.pages ? stat('Roll length', `${sum.length_m} m (${sum.length_in} in)`) : null,
-      sum.pages ? stat('Pages', String(sum.pages)) : null,
+      sum.pages ? stat(planData.mode === 'face' ? 'Files' : 'Pages', String(sum.pages)) : null,
       sum.pages ? stat('Roll used', `${sum.used_pct}%`) : null,
       sum.sleeve_blocks.length ? stat('Repeat each sleeve page', sum.sleeve_blocks.map((entry) => `${entry.size} × ${entry.repeat}`).join(', ')) : null);
     // a note is something the tool did by itself (a text set in another font): said, but nothing to decide
@@ -1349,11 +1536,12 @@ export async function initNaam(root, { page, keyPrefix }) {
     zoomBtn.hidden = !planData.pages.length;
     replace(pagesEl, planData.pages.map((sheet, number) => h('figure', { class: 'naam-sheet' },
       pageSvg(planData, number),
-      h('figcaption', { class: 'hint' }, `${number + 1} / ${planData.pages.length} · ${sheet.w} × ${sheet.h} in`))));
+      h('figcaption', { class: 'hint' }, `${sheet.title || `${number + 1} / ${planData.pages.length}`} · ${sheet.w} × ${sheet.h} in`))));
     syncMake();
     renderStage();
     // the design is a designer's own file (its front or back): its cut shape can make a size chart
-    setOwn.hidden = !(planData.vector || []).some((kind) => kind !== 'sleeve') || currentSet().shape === 'own';
+    // (the jersey's built-in chart has a cut shape of its own too, the shop's: that is not the design's)
+    setOwn.hidden = !(planData.vector || []).some((kind) => kind !== 'sleeve') || (currentSet().shape === 'own' && currentSet().own);
   }
 
   /** For a size that was not understood, the size it was probably meant to be (players.py, suggest_size): offered
@@ -1449,7 +1637,8 @@ export async function initNaam(root, { page, keyPrefix }) {
           item.eps_bytes ? h('span', { 'data-no-translate': '' }, ` · EPS ${fmtBytes(item.eps_bytes)}`) : null),
         item.status === 'failed' && item.error ? h('div', { class: 'hint is-bad' }, item.error) : null),
       h('div', { class: 'naam-order-actions' },
-        item.status === 'done' && item.pdf_bytes ? h('a', { class: 'btn btn-sm btn-primary', href: naamFileUrl(item.id, PDF, true), download: '' }, icon('download'), 'Download PDF') : null,
+        item.status === 'done' && item.pdf_bytes ? h('a', { class: 'btn btn-sm btn-primary', href: naamFileUrl(item.id, item.pdf_file || PDF, true), download: '' }, icon('download'),
+          /\.zip$/.test(item.pdf_file || '') ? 'Download PDFs (zip)' : 'Download PDF') : null,
         item.status === 'done' && item.eps_file ? h('a', { class: 'btn btn-sm', href: naamFileUrl(item.id, item.eps_file, true), download: '' }, icon('download'), 'Download EPS') : null,
         open, remove));
   }
@@ -1536,7 +1725,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     // the button stays above the pages: a long order's preview is many screens tall
     h('div', { class: 'card-body' }, stats, problemsEl,
       h('div', { class: 'naam-make' }, h('span', { class: 'naam-make-label' }, 'Print file format:'), formats.pdf.el, formats.eps.el, makeBtn),
-      h('p', { class: 'hint' }, 'PDF: real size, one page for each stretch of roll. EPS: the same drawing, one file for each page, for Illustrator, CorelDRAW or a RIP that asks for EPS; many times larger than the PDF. The preview shows exactly what is in them.'),
+      makeHint,
       pagesEl));
   const ordersCard = h('section', { class: 'card' },
     h('div', { class: 'card-header' }, h('h2', { class: 'card-title' }, 'Orders')),
@@ -1569,6 +1758,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     scaleWithSize.input.checked = state.spec.scale_with_size;
     for (const input of pieces.el.querySelectorAll('input')) input.checked = state.spec.pieces.includes(input.value);
     mode.value = live.mode;
+    spare.value = live.spare;
     order.value = live.order;
     sleeves.value = live.sleeves;
     turn.input.checked = live.rotate === 'auto';
@@ -1580,14 +1770,13 @@ export async function initNaam(root, { page, keyPrefix }) {
     syncMake();
     Object.assign(lay, live);
     state.spec.layout = lay;
+    makeSizeFields();
+    syncMode();
     const layoutCard = stepCard(7, 'Sizes and layout', [
       field('Size chart', setSelect), setNote, h('div', { class: 'naam-row' }, setNew, setOwn, setDelete),
       pieces.el, mode.el, order.el, sleeves.el, turn.el,
-      h('div', { class: 'field-grid' },
-        field('Roll width (inches)', numberInput(lay, 'roll', { min: 10, max: 130, step: 0.5 })),
-        field('Edge margin (inches)', numberInput(lay, 'margin', { min: 0, max: 5, step: 0.1 })),
-        field('Gap between pieces (inches)', numberInput(lay, 'gap', { min: 0, max: 5, step: 0.1 })),
-        field('Longest page (inches)', numberInput(lay, 'max_page', { min: 40, max: 200, step: 1 }), 'A long order is cut into pages of this length at most.')),
+      h('div', { class: 'field-grid' }, sizeFields.perFile, sizeFields.sheet, sizeFields.roll, sizeFields.margin, sizeFields.gap, sizeFields.longest),
+      spare.el,
       // what the number means, in the field itself (the owner asked, 2026-12-02)
       field('Picture resolution', dpi, 'How fine the panel pictures are in the print file: dots per inch at real size. Only the values these panels can make use of are offered. A higher value makes the file larger and slower to make. Names and numbers are sharp at any value.'), dpiNote,
       labels.el, mirror.el,
