@@ -1652,7 +1652,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                             cpu=manager._cpu_sem, report_jobs=report_jobs,
                                             token_rows=token_rows))
             features["naam_nambar"] = True
-            log.info("naam-nambar: the Naam-Nambar Tool is on")
+            log.info("naam-nambar: the Naam-Nambar Tool is on, %s", "on the demo page and on every customer's page"
+                     if settings.naam_nambar_clients else "on the demo page only")
         except Exception:
             log.exception("naam-nambar: the Naam-Nambar Tool is off, it could not be started")
 

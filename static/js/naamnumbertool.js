@@ -291,6 +291,23 @@ function layoutDiagram(kind) {
   return svg;
 }
 
+/** A small picture of one back as a size chart with a cut shape prints it: "box", the whole panel as a rectangle,
+ * or "cut", in the chart's own cut shape (`outline`: its path in a box of 1 by 1), with what is cut away shown as
+ * the other pictures show empty space. */
+function shapeDiagram(kind, outline) {
+  const [x, y, w, h] = [35, 6, 50, 72];
+  const svg = s('svg', { viewBox: '0 0 120 84', class: 'naam-dia', 'aria-hidden': 'true', focusable: 'false' });
+  if (kind === 'cut' && outline) {
+    svg.appendChild(s('rect', { x, y, width: w, height: h, class: 'naam-dia-empty' }));
+    svg.appendChild(s('path', { d: outline, transform: `translate(${x} ${y}) scale(${w} ${h})`, class: 'naam-dia-back', 'vector-effect': 'non-scaling-stroke' }));
+  } else {
+    svg.appendChild(s('path', { d: `M${x} ${y}h${w}v${h}h${-w}Z`, class: 'naam-dia-back' }));
+  }
+  svg.appendChild(s('rect', { x: x + w * 0.27, y: y + h * 0.2, width: w * 0.46, height: h * 0.07, class: 'naam-dia-ink' }));
+  svg.appendChild(s('rect', { x: x + w * 0.33, y: y + h * 0.34, width: w * 0.34, height: h * 0.26, class: 'naam-dia-ink' }));
+  return svg;
+}
+
 /** A setting's choices once more as small pictures with a few words each, under the buttons that choose: the one
  * chosen is marked, and a click on a picture chooses it too. `items`: [{value, title, text, picture}]. */
 function pictureChoices(items, choose) {
@@ -943,15 +960,22 @@ export async function initNaam(root, { page, keyPrefix }) {
   // The owner (2026-12-02): "a rectangular screen, with some bg that notifies that this is a mock jersey, and we can
   // with the mouse drag, reposition, resize name and number fonts ... once we lift the mouse, we can see the final
   // position in the Preview Panel". The stage is one back piece of the plan, drawn as the preview draws it. A drag
-  // moves only what is on the stage; letting go writes the two settings it stands for (the letter height, and the
-  // distance from the top edge) and asks for the plan at once. A text always stands in the middle of the back, so it
-  // moves up and down only.
+  // moves only what is on the stage; letting go writes the settings it stands for (the letter height, the distance
+  // from the top edge, and where the letters begin from the left edge) and asks for the plan at once.
+  // Sideways too (the owner, 2026-12-06: the distance from the left edge should be "operable from the name and
+  // number resize and vertical positioning pane", so that a client "can easily center name or number without typing
+  // the inch value"): near the middle of the back a text catches on the middle; there it has no distance from the
+  // left edge at all, as the field left empty has. (A line down the back showed that for a few hours: the owner
+  // had it taken out, "it will confuse people".)
 
   const stageEl = h('div', { class: 'naam-stage' });
   const stageTag = h('p', { class: 'naam-stage-tag' });
   const placeInputs = { name: {}, number: {} }; // the number fields under the stage, which show what a drag has set
   const HEIGHT = [0.3, 24]; // the settings' own limits (plan.py TextStyle), in inches
   const TOP = [0, 60];
+  const LEFT = [0, 60];
+  const CATCH = 7; // screen pixels: this near the middle of the back, a dragged text is in the middle
+  const SLACK = 4; // screen pixels a pointer may stray sideways before a text follows it: up and down stays up and down
   const within = (value, [low, high]) => Math.min(high, Math.max(low, value));
   const tenth = (value) => Math.round(value * 10) / 10; // the number fields go in tenths of an inch
   let dragging = false;
@@ -980,7 +1004,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     return best && best.piece;
   }
 
-  /** One text of the stage: its letters, a frame that is dragged up and down, and four corners that resize it. */
+  /** One text of the stage: its letters, a frame that is dragged about, and four corners that resize it. */
   function stageText(svg, piece, text, clip) {
     const style = state.spec[text.what];
     const k = text.k || 1; // this piece's share of the reference size: the settings are in that size's inches
@@ -1007,6 +1031,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     // how wide the text may get ("Widest"), shown while a corner is dragged
     const guides = s('g', { class: 'naam-drag-guides' },
       [middle - widest / 2, middle + widest / 2].map((x) => s('line', { x1: x, y1: 0, x2: x, y2: piece.h })));
+    const sideways = 'left' in style; // a server that does not know the setting yet moves a text up and down only
     const group = s('g', { class: 'naam-drag' }, guides, s('g', { 'clip-path': `url(#${clip})` }, letters), body);
 
     /** A drag from `event`. `corner`: "tl", "tr", "bl" or "br"; none: the whole text is moved. */
@@ -1034,8 +1059,24 @@ export async function initNaam(root, { page, keyPrefix }) {
           // plan had to move onto this piece stands elsewhere than the setting says
           const line = (top) => (top + style.height) * k;
           const top = within(tenth((text.base + shift) / k - style.height), TOP);
-          place(`translate(0 ${line(top) - text.base})`);
-          next = { top, height: style.height };
+          // sideways: by the letters' left end, which is what the setting says. In the middle it is no distance at all
+          let left = sideways ? style.left : undefined;
+          let across = 0;
+          if (sideways) {
+            const slack = SLACK / scale;
+            const wide = bx1 - bx0;
+            const room = Math.max(0, piece.w - wide);
+            const begin = within(bx0 + (Math.abs(dx) > slack ? dx - Math.sign(dx) * slack : 0), [0, room]);
+            if (Math.abs(begin + wide / 2 - middle) <= CATCH / scale) {
+              left = null;
+              across = style.left === null ? 0 : middle - wide / 2 - bx0; // one that stands in the middle stays put
+            } else {
+              left = within(tenth(begin / k), [LEFT[0], Math.min(LEFT[1], Math.floor(room / k * 10) / 10)]);
+              across = left * k - bx0;
+            }
+          }
+          place(`translate(${across} ${line(top) - text.base})`);
+          next = { top, height: style.height, left };
           return;
         }
         // how far the corner was pulled along its own line from the anchor
@@ -1051,7 +1092,7 @@ export async function initNaam(root, { page, keyPrefix }) {
         const top = low && asSet ? style.top : within(tenth((low ? text.top : text.base - drawn * factor) / k), TOP);
         const pivot = typeof style.left === 'number' ? bx0 : middle; // a text that begins at a set place keeps its left end
         place(`translate(${pivot} ${anchor}) scale(${factor}) translate(${-pivot} ${-anchor})`);
-        next = { top, height };
+        next = { top, height, left: style.left };
       }
 
       function end(ev) {
@@ -1061,15 +1102,16 @@ export async function initNaam(root, { page, keyPrefix }) {
         if (target.hasPointerCapture && target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
         dragging = false;
         group.classList.remove('is-dragging', 'is-resizing');
-        if (ev.type === 'pointercancel' || !next || (next.top === style.top && next.height === style.height)) {
+        if (ev.type === 'pointercancel' || !next || (next.top === style.top && next.height === style.height && next.left === style.left)) {
           place('');
           if (stageStale) renderStage();
           return;
         }
         style.top = next.top;
         style.height = next.height;
-        for (const key of ['top', 'height']) {
-          if (placeInputs[text.what][key]) placeInputs[text.what][key].value = style[key];
+        if (sideways) style.left = next.left;
+        for (const key of ['top', 'height', 'left']) {
+          if (placeInputs[text.what][key]) placeInputs[text.what][key].value = style[key] === null ? '' : style[key];
         }
         syncInches();
         remember();
@@ -1143,15 +1185,15 @@ export async function initNaam(root, { page, keyPrefix }) {
       const top = numberInput(style, 'top', { min: TOP[0], max: TOP[1], step: 0.1 });
       height.setAttribute('aria-label', what === 'name' ? 'Names: letter height (inches)' : 'Numbers: letter height (inches)');
       top.setAttribute('aria-label', what === 'name' ? 'Names: from the top edge (inches)' : 'Numbers: from the top edge (inches)');
-      placeInputs[what] = { height, top };
       // where the letters begin, from the piece's left edge; left empty, the text stands in the middle of the back
       // (the owner, 2026-12-06). The server that does not know it yet has no such setting, and gets no field
-      const left = 'left' in style ? inputEl({ type: 'number', value: style.left === null ? '' : style.left, min: 0, max: 60, step: 0.1, inputmode: 'decimal' }) : null;
+      const left = 'left' in style ? inputEl({ type: 'number', value: style.left === null ? '' : style.left, min: LEFT[0], max: LEFT[1], step: 0.1, inputmode: 'decimal' }) : null;
+      placeInputs[what] = { height, top, left };
       if (left) {
         left.setAttribute('aria-label', what === 'name' ? 'Names: from the left edge (inches)' : 'Numbers: from the left edge (inches)');
         left.addEventListener('change', () => {
           const value = Number(left.value);
-          style.left = left.value.trim() === '' || !Number.isFinite(value) ? null : Math.min(60, Math.max(0, Math.round(value * 10) / 10));
+          style.left = left.value.trim() === '' || !Number.isFinite(value) ? null : within(tenth(value), LEFT);
           left.value = style.left === null ? '' : style.left;
           changed();
         });
@@ -1161,8 +1203,10 @@ export async function initNaam(root, { page, keyPrefix }) {
     const leftCol = 'left' in state.spec.name;
     return stepCard(step, 'Place and size of the name and number', [
       stageTag, stageEl,
-      h('p', { class: 'hint' }, 'Drag the name or the number up or down to move it. Drag a corner to make it larger or smaller. When you let go, the preview shows the result.'),
-      h('p', { class: 'hint' }, 'Both stay in the middle of the back unless you say where they begin, and every size gets them at the same place from its top edge. A smaller size is shorter: where there is no room for that, they are moved to stay on the piece. You can also type the exact values:'),
+      h('p', { class: 'hint' }, leftCol
+        ? 'Drag the name or the number to move it: up, down or sideways. Near the middle of the back it catches on the middle. Drag a corner to make it larger or smaller. When you let go, the preview shows the result.'
+        : 'Drag the name or the number up or down to move it. Drag a corner to make it larger or smaller. When you let go, the preview shows the result.'),
+      h('p', { class: 'hint' }, 'Every size gets them at the same place from its top edge. A smaller size is shorter: where there is no room for that, they are moved to stay on the piece. You can also type the exact values:'),
       h('table', { class: ['naam-place', leftCol && 'has-left'] },
         h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, 'Letter height (inches)'), h('th', { scope: 'col' }, 'From the top edge (inches)'),
           leftCol ? h('th', { scope: 'col' }, 'From the left edge (inches)') : null)),
@@ -1185,6 +1229,30 @@ export async function initNaam(root, { page, keyPrefix }) {
   const setNote = h('p', { class: 'hint' });
   const setDelete = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, icon('trash'), 'Delete this size chart');
   const setNew = h('button', { type: 'button', class: 'btn btn-sm' }, icon('plus'), 'New size chart');
+  // A size chart that can be printed either way (the jersey's own, `either`): every piece a plain box, or in the
+  // chart's cut shape (the owner, 2026-12-06: "Ask the client to print in box shape or the current cut out layout").
+  // A chart with one way only has no such choice, nor has a server that does not know the setting yet.
+  const pieceShape = segmented({
+    legend: 'Each piece is printed as',
+    options: [{ value: 'box', label: 'Box shape' }, { value: 'cut', label: 'Cut-out shape' }],
+    value: state.spec.piece_shape || 'box',
+    block: true,
+    onChange: (value) => setPieceShape(value),
+  });
+  function setPieceShape(value) {
+    state.spec.piece_shape = value;
+    shapePictures.mark(value);
+    changed();
+  }
+  const cutOutline = ((config.pattern_sets.find((set) => set.either) || {}).outlines || {}).back;
+  const shapePictures = pictureChoices([
+    { value: 'box', title: 'Box shape', picture: shapeDiagram('box'), text: 'The whole panel is printed as a rectangle. Nothing is cut away.' },
+    { value: 'cut', title: 'Cut-out shape', picture: shapeDiagram('cut', cutOutline), text: 'Each piece is printed in the jersey’s cut shape. Nothing is printed in the neck, beyond the shoulders or in the armholes.' },
+  ], (value) => {
+    pieceShape.value = value;
+    setPieceShape(value);
+  });
+  pieceShape.el.appendChild(shapePictures.el);
   function syncSet() {
     const set = currentSet();
     state.spec.pattern_set = set.id;
@@ -1192,6 +1260,8 @@ export async function initNaam(root, { page, keyPrefix }) {
     replace(setNote, h('span', null, 'Sizes:'), ' ', h('span', { 'data-no-translate': '' }, set.sizes.map((entry) => entry.size).join(', ')),
       set.sample ? [' ', h('strong', null, 'These sizes are made up. Use your factory’s own sizes for real orders.')] : null);
     setDelete.hidden = !set.own;
+    pieceShape.el.hidden = !set.either || !('piece_shape' in state.spec);
+    shapePictures.mark(state.spec.piece_shape);
   }
   setDelete.addEventListener('click', async () => {
     const set = currentSet();
@@ -1821,6 +1891,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     upper.input.checked = state.spec.name.upper;
     scaleWithSize.input.checked = state.spec.scale_with_size;
     for (const input of pieces.el.querySelectorAll('input')) input.checked = state.spec.pieces.includes(input.value);
+    if ('piece_shape' in state.spec) pieceShape.value = state.spec.piece_shape;
     mode.value = live.mode;
     spare.value = live.spare;
     order.value = live.order;
@@ -1838,6 +1909,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     syncMode();
     const layoutCard = stepCard(7, 'Sizes and layout', [
       field('Size chart', setSelect), setNote, h('div', { class: 'naam-row' }, setNew, setOwn, setDelete),
+      pieceShape.el,
       pieces.el, mode.el, order.el, sleeves.el, turn.el,
       h('div', { class: 'field-grid' }, sizeFields.perFile, sizeFields.sheet, sizeFields.roll, sizeFields.margin, sizeFields.gap, sizeFields.longest),
       spare.el,
