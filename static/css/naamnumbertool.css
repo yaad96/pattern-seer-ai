@@ -89,6 +89,10 @@
 .naam-stage-outline { fill: none; stroke: rgba(0, 0, 0, 0.45); stroke-width: 1px; vector-effect: non-scaling-stroke; }
 .naam-stage-neck { fill: none; stroke: rgba(0, 0, 0, 0.6); stroke-width: 1.5px; stroke-dasharray: 6 4; vector-effect: non-scaling-stroke; pointer-events: none; }
 .naam-stage-neck.is-under { stroke: rgba(255, 255, 255, 0.8); stroke-width: 3.5px; stroke-dasharray: none; }
+/* the number on the front: its tick and its own settings under the back number's, and the front's own mock jersey */
+.naam-front { display: flex; flex-direction: column; gap: 12px; padding-top: 16px; border-top: 1px solid var(--border); }
+.naam-front .hint { margin: 0; }
+.naam-front-stage { display: flex; flex-direction: column; gap: 16px; }
 .naam-drag { touch-action: none; }
 .naam-drag-frame {
   fill: transparent; stroke: #1d4ed8; stroke-width: 1.5px; stroke-dasharray: 5 4; vector-effect: non-scaling-stroke;

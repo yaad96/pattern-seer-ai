@@ -890,6 +890,53 @@ export async function initNaam(root, { page, keyPrefix }) {
   /** A share of `whole` kept as a percentage within the plan's own limits, from what was typed in inches. */
   const share = (inches, whole, limits) => Math.round(within(whole > 0 ? inches / whole * 100 : 0, limits) * 1000) / 1000;
 
+  // The player's number once more, on the front (the owner, 2026-12-06: "football jerseys have player number in the
+  // front as well ... lets build a checkbox asking 'Front Panel e number boshbe'"). Unticked, nothing of it shows
+  // and the print is as it always was. Ticked for the first time it takes the look of the number on the back (font,
+  // colour, outline) and has its own from then on; its place and size are set on a mock jersey of the front.
+  let frontRow = null; // its row in the table of exact values (placeCard)
+  function syncFront() {
+    const on = Boolean(state.spec.front_number && state.spec.front_number.show);
+    if (frontRow) frontRow.hidden = !on;
+    frontStage.hidden = !on;
+  }
+  function frontNumberBlock(back) {
+    const style = state.spec.front_number;
+    if (!style) return null; // a server that does not know this setting yet
+    const looks = ['font', 'fill', 'stroke', 'stroke_width'];
+    const font = fontSelect(style);
+    const fill = colourInput(style, 'fill');
+    const stroke = colourInput(style, 'stroke');
+    const width = numberInput(style, 'stroke_width', { min: 0, max: 1, step: 0.01 });
+    const fields = h('div', { class: 'field-grid', hidden: !style.show },
+      field('Font', font),
+      field('Widest (inches)', inchInput({
+        read: () => style.max_width / 100 * refWidth(),
+        write: (inches) => { style.max_width = share(inches, refWidth(), [10, 100]); },
+        step: 0.1, places: 1,
+      }), 'On the largest size. Smaller sizes get the same share of their own width.'),
+      field('Colour', fill),
+      field('Outline colour', stroke),
+      field('Outline width (inches)', width, '0 = no outline'));
+    const ask = checkboxEl('Will the number be on the front panel too?', style.show, (on) => {
+      const fresh = config.defaults.front_number || {};
+      if (on && looks.every((key) => style[key] === fresh[key])) { // never set: it begins as the back's number looks
+        for (const key of looks) style[key] = back[key];
+        setOptions(font, config.fonts.map((f) => ({ value: f.id, label: f.label })), style.font);
+        fill.value = style.fill;
+        stroke.value = style.stroke;
+        width.value = style.stroke_width;
+      }
+      style.show = on;
+      fields.hidden = !on;
+      syncFront();
+      changed();
+    });
+    return h('div', { class: 'naam-front' }, ask.el,
+      h('p', { class: 'hint' }, 'For jerseys that carry the player’s number on the front as well, as football jerseys do. It begins with the look of the number on the back; its place and size are set on the mock jersey of the front, below.'),
+      fields);
+  }
+
   /** What the names' card and the numbers' card share: the switch, then the font, the colours and the widest width.
    * Each card has its own colour and a sample at the right of its header, so that the two are told apart at a glance
    * (the owner, 2026-12-02: "visibly more separated and distinct"). Where they stand and how tall they are is set on
@@ -949,7 +996,7 @@ export async function initNaam(root, { page, keyPrefix }) {
           step: 0.1, places: 1,
         }),
           'A long name is printed smaller, down to this. Below it the name is squeezed, with a warning.')) : null),
-      isName ? upper.el : null,
+      isName ? upper.el : frontNumberBlock(style),
     ], {
       className: isName ? 'naam-card-name' : 'naam-card-number',
       extra: [h('span', { class: 'spacer' }), h('span', { class: 'naam-tag', 'aria-hidden': 'true', 'data-no-translate': '' }, isName ? 'ABC' : '10')],
@@ -970,7 +1017,11 @@ export async function initNaam(root, { page, keyPrefix }) {
 
   const stageEl = h('div', { class: 'naam-stage' });
   const stageTag = h('p', { class: 'naam-stage-tag' });
-  const placeInputs = { name: {}, number: {} }; // the number fields under the stage, which show what a drag has set
+  // the front's own mock jersey, for the number on the front: there only while that number is asked for
+  const frontStageEl = h('div', { class: 'naam-stage' });
+  const frontStageTag = h('p', { class: 'naam-stage-tag' });
+  const frontStage = h('div', { class: 'naam-front-stage', hidden: true }, frontStageTag, frontStageEl);
+  const placeInputs = { name: {}, number: {}, front_number: {} }; // the number fields under the stages, which show what a drag has set
   const HEIGHT = [0.3, 24]; // the settings' own limits (plan.py TextStyle), in inches
   const TOP = [0, 60];
   const LEFT = [0, 60];
@@ -994,10 +1045,10 @@ export async function initNaam(root, { page, keyPrefix }) {
   /** The back the stage shows: one whose name and number are printed at their full size (a long name that was made
    * smaller to fit is not what the settings say), and of those the largest piece. A smaller size is shorter, so
    * what has room on the largest may not have it there: the plan then moves it to stay on the piece, and says so. */
-  function stagePiece(planData) {
+  function stagePiece(planData, kind) {
     let best = null;
     for (const piece of planData.pieces) {
-      if (piece.kind !== 'back' || !piece.texts.some((text) => text.box)) continue;
+      if (piece.kind !== kind || !piece.texts.some((text) => text.box)) continue;
       const fitted = piece.texts.some((text) => text.fit);
       if (!best || (best.fitted && !fitted) || (best.fitted === fitted && piece.w > best.piece.w + 1e-6)) best = { piece, fitted };
     }
@@ -1144,17 +1195,25 @@ export async function initNaam(root, { page, keyPrefix }) {
       return;
     }
     stageStale = false;
+    drawStage('back', stageEl, stageTag);
+    syncFront();
+    if (!frontStage.hidden) drawStage('front', frontStageEl, frontStageTag);
+  }
+
+  /** One mock jersey: a back with its name and number, or a front with its number. */
+  function drawStage(kind, el, tag) {
     const planData = state.plan;
-    const piece = planData ? stagePiece(planData) : null;
+    const piece = planData ? stagePiece(planData, kind) : null;
     if (!piece) {
-      replace(stageTag);
-      replace(stageEl, h('div', { class: 'empty' }, h('div', { class: 'empty-icon' }, icon('jersey')),
+      replace(tag);
+      replace(el, h('div', { class: 'empty' }, h('div', { class: 'empty-icon' }, icon('jersey')),
         h('p', { class: 'empty-text' }, !state.rows.length ? 'Add the player list first. A player’s name and number are then shown here, to drag into place.'
-          : 'Nothing to show yet: a name or a number on a back is needed here.')));
+          : kind === 'back' ? 'Nothing to show yet: a name or a number on a back is needed here.'
+            : 'Nothing to show yet: a number on a front is needed here.')));
       return;
     }
     const row = state.rows[piece.player] || {};
-    replace(stageTag, h('span', { class: 'badge badge-accent' }, 'Mock jersey'), h('span', null, 'Back'),
+    replace(tag, h('span', { class: 'badge badge-accent' }, 'Mock jersey'), h('span', null, kind === 'back' ? 'Back' : 'Front'),
       h('span', { 'data-no-translate': '' }, `· ${[piece.size, row.name, row.number].filter(Boolean).join(' · ')}`));
     const shape = planData.shapes[piece.shape];
     const clip = uid('naam-stage-clip');
@@ -1162,20 +1221,20 @@ export async function initNaam(root, { page, keyPrefix }) {
       viewBox: `0 0 ${piece.w} ${piece.h}`, class: 'naam-stage-svg', role: 'img',
       'aria-label': 'Mock jersey: drag the name or the number to move it, drag a corner to resize it',
     }, s('defs', null, s('clipPath', { id: clip }, s('path', { d: shape }))));
-    const url = panelUrl('back');
+    const url = panelUrl(kind);
     const [ax, ay, aw, ah] = piece.art;
     svg.appendChild(url
-      ? s('image', { href: url, x: ax, y: ay, width: aw, height: ah, preserveAspectRatio: filling(planData, 'back'), 'clip-path': `url(#${clip})` })
+      ? s('image', { href: url, x: ax, y: ay, width: aw, height: ah, preserveAspectRatio: filling(planData, kind), 'clip-path': `url(#${clip})` })
       : s('path', { d: shape, class: 'naam-noart' }));
     svg.appendChild(s('path', { d: shape, class: 'naam-stage-outline' }));
-    // a collar line along the top edge, so that the piece reads as a jersey's back: a cue only, nothing is cut by it
+    // a collar line along the top edge, so that the piece reads as a jersey's back or front: a cue only, nothing is cut by it
     const neck = `M${piece.w * 0.36} 0C${piece.w * 0.4} ${piece.h * 0.055} ${piece.w * 0.6} ${piece.h * 0.055} ${piece.w * 0.64} 0`;
     svg.appendChild(s('path', { d: neck, class: 'naam-stage-neck is-under' }));
     svg.appendChild(s('path', { d: neck, class: 'naam-stage-neck' }));
     for (const text of piece.texts) {
       if (text.box) svg.appendChild(stageText(svg, piece, text, clip));
     }
-    replace(stageEl, svg);
+    replace(el, svg);
   }
 
   function placeCard(step) {
@@ -1183,14 +1242,17 @@ export async function initNaam(root, { page, keyPrefix }) {
       const style = state.spec[what];
       const height = numberInput(style, 'height', { min: HEIGHT[0], max: HEIGHT[1], step: 0.1 });
       const top = numberInput(style, 'top', { min: TOP[0], max: TOP[1], step: 0.1 });
-      height.setAttribute('aria-label', what === 'name' ? 'Names: letter height (inches)' : 'Numbers: letter height (inches)');
-      top.setAttribute('aria-label', what === 'name' ? 'Names: from the top edge (inches)' : 'Numbers: from the top edge (inches)');
+      const said = { name: ['Names: letter height (inches)', 'Names: from the top edge (inches)', 'Names: from the left edge (inches)'],
+        number: ['Numbers: letter height (inches)', 'Numbers: from the top edge (inches)', 'Numbers: from the left edge (inches)'],
+        front_number: ['Number on the front: letter height (inches)', 'Number on the front: from the top edge (inches)', 'Number on the front: from the left edge (inches)'] }[what];
+      height.setAttribute('aria-label', said[0]);
+      top.setAttribute('aria-label', said[1]);
       // where the letters begin, from the piece's left edge; left empty, the text stands in the middle of the back
       // (the owner, 2026-12-06). The server that does not know it yet has no such setting, and gets no field
       const left = 'left' in style ? inputEl({ type: 'number', value: style.left === null ? '' : style.left, min: LEFT[0], max: LEFT[1], step: 0.1, inputmode: 'decimal' }) : null;
       placeInputs[what] = { height, top, left };
       if (left) {
-        left.setAttribute('aria-label', what === 'name' ? 'Names: from the left edge (inches)' : 'Numbers: from the left edge (inches)');
+        left.setAttribute('aria-label', said[2]);
         left.addEventListener('change', () => {
           const value = Number(left.value);
           style.left = left.value.trim() === '' || !Number.isFinite(value) ? null : within(tenth(value), LEFT);
@@ -1201,8 +1263,10 @@ export async function initNaam(root, { page, keyPrefix }) {
       return h('tr', null, h('th', { scope: 'row' }, label), h('td', null, height), h('td', null, top), left ? h('td', null, left) : null);
     };
     const leftCol = 'left' in state.spec.name;
+    frontRow = state.spec.front_number ? row('front_number', 'Number on the front') : null;
+    syncFront();
     return stepCard(step, 'Place and size of the name and number', [
-      stageTag, stageEl,
+      stageTag, stageEl, frontStage,
       h('p', { class: 'hint' }, leftCol
         ? 'Drag the name or the number to move it: up, down or sideways. Near the middle of the back it catches on the middle. Drag a corner to make it larger or smaller. When you let go, the preview shows the result.'
         : 'Drag the name or the number up or down to move it. Drag a corner to make it larger or smaller. When you let go, the preview shows the result.'),
@@ -1210,7 +1274,7 @@ export async function initNaam(root, { page, keyPrefix }) {
       h('table', { class: ['naam-place', leftCol && 'has-left'] },
         h('thead', null, h('tr', null, h('td'), h('th', { scope: 'col' }, 'Letter height (inches)'), h('th', { scope: 'col' }, 'From the top edge (inches)'),
           leftCol ? h('th', { scope: 'col' }, 'From the left edge (inches)') : null)),
-        h('tbody', null, row('name', 'Names'), row('number', 'Numbers'))),
+        h('tbody', null, row('name', 'Names'), row('number', 'Numbers'), frontRow)),
       leftCol ? h('p', { class: 'hint' }, 'From the left edge: how far from the jersey’s left edge the name or the number begins. Leave it empty to keep it in the middle of the back.') : null,
       scaleWithSize.el,
     ]);
