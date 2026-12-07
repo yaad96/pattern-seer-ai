@@ -447,15 +447,23 @@ export async function initNaam(root, { page, keyPrefix }) {
       : `${naamUploadUrl(design.uploadId, `panel_${kind}.webp`, page)}&v=${panel.v}`;
   }
 
+  /** The boxes an uploaded design's picture has: the front and the back, and a sleeve's only where the design has
+   * a sleeve. The owner, 2026-12-07: "remove the third box ... for naam nambar tool, no sleeve input is necessary";
+   * a sheet's sleeve is "not needed" at first, so the empty box under the two bodies was there for nothing. */
+  function uploadedKinds() {
+    return KINDS.filter((kind) => kind !== 'sleeve' || design.panels.sleeve);
+  }
+
   function panelUrl(kind) {
     if (design.mode !== 'job') return uploadedUrl(kind);
     const job = currentJob();
     return job && job.panels[kind] ? fileUrl(job.id, job.panels[kind]) : null;
   }
 
-  /** A design's panels as one framed picture: front and back side by side, the sleeve under them. */
-  function panelSet(urlOf) {
-    return h('span', { class: 'naam-set' }, KINDS.map((kind) => {
+  /** A design's panels as one framed picture: front and back side by side, the sleeve under them. `kinds`: the
+   * panels that get a box in it. */
+  function panelSet(urlOf, kinds = KINDS) {
+    return h('span', { class: 'naam-set' }, kinds.map((kind) => {
       const url = urlOf(kind);
       return h('span', { class: ['naam-set-cell', `is-${kind}`, !url && 'is-empty'], title: KIND_LABEL[kind] },
         url ? h('img', { src: url, alt: KIND_LABEL[kind], loading: 'lazy', decoding: 'async' }) : icon('image'));
@@ -712,7 +720,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   function syncDesign() {
     jobGrid.hidden = design.mode !== 'job';
     uploads.hidden = design.mode !== 'upload';
-    if (design.mode === 'upload') replace(uploadSet, KINDS.some((kind) => design.panels[kind]) ? panelSet(uploadedUrl) : genericSheet);
+    if (design.mode === 'upload') replace(uploadSet, KINDS.some((kind) => design.panels[kind]) ? panelSet(uploadedUrl, uploadedKinds()) : genericSheet);
     finalizeBtn.disabled = !designReady();
   }
 
@@ -2079,7 +2087,7 @@ export async function initNaam(root, { page, keyPrefix }) {
     ]);
     const job = design.mode === 'job' ? currentJob() : null;
     replace(form,
-      stepCard(1, 'Design', [h('div', { class: 'naam-final' }, panelSet(panelUrl),
+      stepCard(1, 'Design', [h('div', { class: 'naam-final' }, panelSet(panelUrl, design.mode === 'job' ? KINDS : uploadedKinds()),
         h('div', { class: 'naam-final-text' },
           h('span', { class: 'badge badge-success' }, icon('check'), 'Panel finalized for printing'),
           job ? h('span', { class: 'hint', 'data-no-translate': '' }, fmtDateTime(job.created_at)) : h('span', { class: 'hint' }, 'Uploaded panels'),
