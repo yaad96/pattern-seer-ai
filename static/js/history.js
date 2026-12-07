@@ -8,7 +8,9 @@
  *   customer  a client page's own: the jobs that client made; like the rest of its page it shows no model, cost,
  *             prompt or API call; no Delete (the server sends it none of that and lists only its own jobs)
  *   partner   the Partner dashboard's: the jobs made with a client login, with their files and exports; no real API
- *             cost, no prompts, no API-calls list; no Delete, no generating again, no "Continue in chat"
+ *             cost, no prompts, no API-calls list; no Delete, no generating again, no "Continue in chat". The same
+ *             for the Naam-Nambar Tool's jobs there (2026-12-07): a read list with its pasted text and rows, a print
+ *             file with its downloads; the server sends this view no tokens, cost, prompt or raw answer
  * Every view says what a job cost its client in our tokens.
  */
 import { api, fileUrl, getConfig, naamFileUrl } from './api.js';
@@ -243,9 +245,11 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
   }
 
   function listCard(s) {
-    const meta = [studio ? modelLabel(s.provider, s.model) : 'Naam-Nambar Tool', playersText(s.players), ...cardCost(s)];
-    // the head admin opens the reading whole; everyone else what the card itself holds
-    return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => (studio ? openReading(s.id) : openToolJob(s)) },
+    // the head admin opens the reading whole, the Partner dashboard the same without what its call cost (the server
+    // strips it); a page's own History shows what the card itself holds
+    const whole = studio || scope === 'partner';
+    const meta = [whole ? modelLabel(s.provider, s.model) : 'Naam-Nambar Tool', playersText(s.players), ...(studio ? cardCost(s) : [])];
+    return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => (whole ? openReading(s.id) : openToolJob(s)) },
       h('span', { class: 'job-card-media' }, icon('sheet'),
         s.status !== 'succeeded' ? h('span', { class: 'job-card-status' }, statusBadge(s.status)) : null),
       h('span', { class: 'job-card-body' },
@@ -312,8 +316,8 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     const dlg = h('dialog', { class: 'drawer', 'aria-labelledby': titleId });
     const closeBtn = h('button', { type: 'button', class: 'btn btn-icon btn-ghost', 'aria-label': 'Close details' }, icon('x'));
     closeBtn.addEventListener('click', () => closeDialog(dlg));
-    // the files are the page's own and the head admin's to fetch; the partner sees that they were made
-    const files = order && s.status === 'succeeded' && scope !== 'partner' ? [
+    // the files: the page's own login's, the head admin's and (the owner, 2026-12-07) the partner's to fetch
+    const files = order && s.status === 'succeeded' ? [
       s.pdf_file ? h('a', { class: 'btn btn-primary', href: naamFileUrl(s.id, s.pdf_file, true), download: '' }, icon('download'),
         s.pdf_file.endsWith('.zip') ? 'Download PDFs (zip)' : 'Download PDF') : null,
       s.eps_file ? h('a', { class: 'btn', href: naamFileUrl(s.id, s.eps_file, true), download: '' }, icon('download'), 'Download EPS') : null,
@@ -364,9 +368,10 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     }
     if (!dlg.isConnected) return;
     const rows = Array.isArray(r.rows) ? r.rows : [];
+    // the Partner dashboard is sent no tokens, cost, request, prompt or raw answer: those rows and blocks stay away
     const used = r.usage || {};
     const tokensIn = (used.input_tokens || 0) + (used.cache_read_input_tokens || 0) + (used.cache_creation_input_tokens || 0);
-    const cost = cardCost(r);
+    const cost = studio ? cardCost(r) : [];
     replace(sub,
       h('span', { class: 'badge badge-accent' }, KIND_LABEL.naam_list),
       statusBadge(r.status),
@@ -375,8 +380,8 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
       h('span', null, fmtDateTime(r.at)),
       h('span', null, cost.length ? `Total cost ${cost.join(' · ')}` : ''),
       h('span', { class: 'mono' }, r.id));
-    const deleteBtn = h('button', { type: 'button', class: 'btn btn-danger' }, icon('trash'), 'Delete');
-    deleteBtn.addEventListener('click', async () => {
+    const deleteBtn = studio ? h('button', { type: 'button', class: 'btn btn-danger' }, icon('trash'), 'Delete') : null;
+    if (deleteBtn) deleteBtn.addEventListener('click', async () => {
       const ok = await confirmDialog({
         title: 'Delete this player list?',
         message: 'The pasted text and what was read from it are removed from the server. Its cost stays on the dashboard. This cannot be undone.',
@@ -412,7 +417,7 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
       : h('p', { class: 'hint' }, r.status === 'failed'
         ? 'The model gave no reading. The tool read this list its own way instead.' : 'No players were found in this text.');
     replace(body,
-      h('div', { class: 'drawer-actions' }, deleteBtn),
+      deleteBtn ? h('div', { class: 'drawer-actions' }, deleteBtn) : null,
       h('div', { class: 'result-stack' },
         r.status === 'failed' && r.error ? callout('error', r.error) : null,
         promptBlock('Pasted text', r.text || ''),

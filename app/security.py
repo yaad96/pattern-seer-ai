@@ -199,8 +199,12 @@ PARTNER_ROUTES = (
     ("POST", re.compile(r"/api/jobs/[^/]+/downloads")),
     ("GET", re.compile(r"/api/jobs/[^/]+/downloads")),
     ("GET", re.compile(r"/files/[^/]+/[^/]+")),
-    # the Naam-Nambar Tool's jobs as History's cards (2026-12-07): what was made and when, no text, cost or file
+    # the Naam-Nambar Tool's jobs in its History tab (2026-12-07): the cards, one read list at a time (its text and
+    # rows; the route strips the call's tokens, cost and prompts) and a print file's downloads. Not the list of
+    # all readings, not an order itself, no deleting.
     ("GET", re.compile(r"/api/naam/history")),
+    ("GET", re.compile(r"/api/naam/readings/[^/]+")),
+    ("GET", re.compile(r"/api/naam/orders/[^/]+/files/[^/]+")),
 )
 
 
