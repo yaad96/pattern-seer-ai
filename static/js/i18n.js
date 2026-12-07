@@ -753,6 +753,12 @@ const BN = new Map(Object.entries({
   'This PDF has no pages.': 'এই PDF-এ কোনো পেজ নেই।',
   'A page of this file is too small or too large for a panel.': 'এই ফাইলের একটি পেজ প্যানেলের জন্য খুব ছোট বা খুব বড়।',
   'Player list': 'প্লেয়ার লিস্ট',
+  // the Naam-Nambar Tool's jobs in History (the owner, 2026-12-07)
+  'Player lists': 'প্লেয়ার লিস্ট',
+  'Print file': 'প্রিন্ট ফাইল',
+  'Print files': 'প্রিন্ট ফাইল',
+  'Sheets or pages': 'শিট বা পেজ',
+  'Formats': 'ফরম্যাট',
   'Team or order name': 'টিম বা অর্ডারের নাম',
   'Paste the list here': 'লিস্টটি এখানে পেস্ট করুন',
   'Read the list': 'লিস্ট পড়ুন',
@@ -1127,7 +1133,8 @@ const PATTERNS = [
   [/^(\d+) minutes? ago$/, '$1 মিনিট আগে'],
   [/^(\d+) hours? ago$/, '$1 ঘণ্টা আগে'],
   [/^(\d+) days? ago$/, '$1 দিন আগে'],
-  [/^No (recreate|design) jobs yet\.$/i, 'এখনো কোনো কাজ নেই।'],
+  [/^No (recreate|design|player list|print file) jobs yet\.$/i, 'এখনো কোনো কাজ নেই।'],
+  [/^(\d+) players?$/, '$1 জন প্লেয়ার'], // a card of the Naam-Nambar Tool in History
   [/^Attached image (\d+)$/, 'যোগ করা ছবি $1'],
   [/^View attached image (\d+)$/, 'যোগ করা ছবি $1 দেখুন'],
   [/^Remove attachment (\d+) \((.+)\)$/, 'যোগ করা ছবি $1 সরান ($2)'],

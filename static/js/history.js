@@ -11,7 +11,7 @@
  *             cost, no prompts, no API-calls list; no Delete, no generating again, no "Continue in chat"
  * Every view says what a job cost its client in our tokens.
  */
-import { api, fileUrl, getConfig } from './api.js';
+import { api, fileUrl, getConfig, naamFileUrl } from './api.js';
 import { h, icon, uid, clear, replace, fmtDateTime, fmtInt, fmtRelative } from './dom.js';
 import { createProgress, isActive, statusBadge, watchJob } from './jobs.js';
 import { createCallLog } from './calls.js';
@@ -24,7 +24,7 @@ const PAGE = 60;
 const MAX_LIMIT = 500; // GET /api/jobs limit upper bound
 // naam_list: a player list read for the Naam-Nambar Tool. That tool keeps them, not the job store; the head admin's
 // History lists them among the jobs (GET /api/naam/readings).
-const KIND_LABEL = { recreate: 'Recreate', design: 'Design', naam_list: 'Player list' };
+const KIND_LABEL = { recreate: 'Recreate', design: 'Design', naam_list: 'Player list', naam_order: 'Print file' };
 
 const truncate = (text, n) => (text.length > n ? `${text.slice(0, n - 1)}…` : text);
 
@@ -150,13 +150,19 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
   const studio = scope === 'studio';
   const forClient = scope === 'customer';
   const tokensText = (n) => (typeof n === 'number' ? `${fmtInt(n)} tokens` : '');
-  // the player lists read for the Naam-Nambar Tool: the head admin's alone, and only where that tool is on
-  const lists = studio && Boolean((getConfig() || {}).naam_nambar);
+  // The Naam-Nambar Tool's jobs are History's too (the owner, 2026-12-07): each print file made, and each player list
+  // the server was asked to read. Wherever that tool is on: the Supreme dashboard and the partner's list every
+  // page's, a page's own History that page's (a customer's page only where the tool is on customers' pages).
+  // The head admin gets the read lists whole, with their text, model and cost (`lists`); everyone else a card of
+  // what was read and when, and nothing more.
+  const settings = getConfig() || {};
+  const tool = Boolean(settings.naam_nambar) && (!forClient || demo || Boolean(settings.naam_nambar_clients));
+  const lists = studio && tool;
 
   const filter = segmented({
     legend: 'Show',
     options: [{ value: '', label: 'All' }, { value: 'recreate', label: 'Recreate' }, { value: 'design', label: 'Design' },
-      ...(lists ? [{ value: 'naam_list', label: 'Player lists' }] : [])],
+      ...(tool ? [{ value: 'naam_list', label: 'Player lists' }, { value: 'naam_order', label: 'Print files' }] : [])],
     value: '',
     onChange: (value) => {
       state.kind = value;
@@ -187,12 +193,20 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     try {
       // the Partner dashboard lists the clients' jobs, whoever looks at it (the head admin opens it too)
       // and a client page lists that client's (the head admin opens a client's page too)
-      const [jobs, read] = await Promise.all([
-        state.kind === 'naam_list' ? [] : api.listJobs({ limit: state.limit, kind: state.kind || undefined, clients: scope === 'partner', client, demo }),
-        lists && (!state.kind || state.kind === 'naam_list') ? api.naamReadings(state.limit).catch(() => []) : [],
+      const ofTool = state.kind === 'naam_list' || state.kind === 'naam_order';
+      const wantLists = tool && (!state.kind || state.kind === 'naam_list');
+      const wantFiles = tool && (!state.kind || state.kind === 'naam_order');
+      // the head admin's read lists come whole from their own route; the tool's other cards from its history
+      const asked = studio ? (wantFiles ? 'naam_order' : null)
+        : wantLists && wantFiles ? '' : wantLists ? 'naam_list' : wantFiles ? 'naam_order' : null;
+      const [jobs, read, made] = await Promise.all([
+        ofTool ? [] : api.listJobs({ limit: state.limit, kind: state.kind || undefined, clients: scope === 'partner', client, demo }),
+        lists && wantLists ? api.naamReadings(state.limit).catch(() => []) : [],
+        asked !== null ? api.naamHistory({ limit: state.limit, kind: asked, clients: scope === 'partner', client, demo }).catch(() => []) : [],
       ]);
-      // ids sort by the time they were made, a reading's like a job's
-      const items = read.length ? [...jobs, ...read].sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, state.limit) : jobs;
+      // ids sort by the time they were made, a reading's and a print file's like a job's
+      const items = read.length || made.length
+        ? [...jobs, ...read, ...made].sort((a, b) => (a.id < b.id ? 1 : -1)).slice(0, state.limit) : jobs;
       if (mine !== state.seq) return;
       state.items = items;
       state.loaded = true;
@@ -208,24 +222,44 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
 
   /** A player list that was read for the Naam-Nambar Tool: the first line of what was pasted, how many players,
    * what the call cost. */
+  const playersText = (n) => (typeof n === 'number' ? `${n} player${n === 1 ? '' : 's'}` : '');
+  const whoseJob = (s) => (forClient ? null
+    : s.client_name ? h('span', { class: 'job-card-client', 'data-no-translate': '' }, s.client_name)
+      : s.demo ? h('span', { class: 'job-card-client' }, 'Demo login') : null);
+
+  /** A print file made with the Naam-Nambar Tool: its name, how many players, in which formats. */
+  function orderCard(s) {
+    const meta = ['Naam-Nambar Tool', playersText(s.players), (s.formats || []).join(', ')];
+    return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => openToolJob(s) },
+      h('span', { class: 'job-card-media' }, icon('jersey'),
+        s.status !== 'succeeded' ? h('span', { class: 'job-card-status' }, statusBadge(s.status)) : null),
+      h('span', { class: 'job-card-body' },
+        h('span', { class: 'job-card-top' },
+          h('span', { class: 'badge badge-accent' }, KIND_LABEL.naam_order),
+          h('span', { title: fmtDateTime(s.created_at) }, fmtRelative(s.created_at))),
+        s.title ? h('span', { class: 'job-card-title', 'data-no-translate': '' }, s.title) : h('span', { class: 'job-card-title' }, 'Print file'),
+        whoseJob(s),
+        h('span', { class: 'job-card-meta' }, dotSeparated(meta.filter(Boolean)))));
+  }
+
   function listCard(s) {
-    const meta = [modelLabel(s.provider, s.model),
-      typeof s.players === 'number' ? `${s.players} player${s.players === 1 ? '' : 's'}` : '', ...cardCost(s)];
-    return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => openReading(s.id) },
+    const meta = [studio ? modelLabel(s.provider, s.model) : 'Naam-Nambar Tool', playersText(s.players), ...cardCost(s)];
+    // the head admin opens the reading whole; everyone else what the card itself holds
+    return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => (studio ? openReading(s.id) : openToolJob(s)) },
       h('span', { class: 'job-card-media' }, icon('sheet'),
         s.status !== 'succeeded' ? h('span', { class: 'job-card-status' }, statusBadge(s.status)) : null),
       h('span', { class: 'job-card-body' },
         h('span', { class: 'job-card-top' },
           h('span', { class: 'badge badge-accent' }, KIND_LABEL.naam_list),
           h('span', { title: fmtDateTime(s.created_at) }, fmtRelative(s.created_at))),
-        h('span', { class: 'job-card-title', 'data-no-translate': '' }, s.message || 'Player list'),
-        s.client_name ? h('span', { class: 'job-card-client', 'data-no-translate': '' }, s.client_name)
-          : s.demo ? h('span', { class: 'job-card-client' }, 'Demo login') : null,
+        s.message ? h('span', { class: 'job-card-title', 'data-no-translate': '' }, s.message) : h('span', { class: 'job-card-title' }, 'Player list'),
+        whoseJob(s),
         h('span', { class: 'job-card-meta' }, dotSeparated(meta.filter(Boolean)))));
   }
 
   function card(s) {
     if (s.kind === 'naam_list') return listCard(s);
+    if (s.kind === 'naam_order') return orderCard(s);
     const title = s.kind === 'design' ? (s.message || 'Design') : 'Recreate from image';
     const meta = [forClient ? '' : modelLabel(s.provider, s.model), `${s.succeeded}/${s.variants} variant${s.variants === 1 ? '' : 's'}`];
     if (studio) meta.push(...cardCost(s)); // the real API cost: the head admin's alone
@@ -268,6 +302,44 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
       if (again) again.focus();
     }
     replace(more, n >= state.limit && state.limit < MAX_LIMIT ? loadMore : null);
+  }
+
+  /* ---------- a job of the Naam-Nambar Tool, from what its card holds: a print file with its downloads, or (outside
+     the Supreme dashboard) a list that was read ---------- */
+  function openToolJob(s) {
+    const order = s.kind === 'naam_order';
+    const titleId = uid('drawer-title');
+    const dlg = h('dialog', { class: 'drawer', 'aria-labelledby': titleId });
+    const closeBtn = h('button', { type: 'button', class: 'btn btn-icon btn-ghost', 'aria-label': 'Close details' }, icon('x'));
+    closeBtn.addEventListener('click', () => closeDialog(dlg));
+    // the files are the page's own and the head admin's to fetch; the partner sees that they were made
+    const files = order && s.status === 'succeeded' && scope !== 'partner' ? [
+      s.pdf_file ? h('a', { class: 'btn btn-primary', href: naamFileUrl(s.id, s.pdf_file, true), download: '' }, icon('download'),
+        s.pdf_file.endsWith('.zip') ? 'Download PDFs (zip)' : 'Download PDF') : null,
+      s.eps_file ? h('a', { class: 'btn', href: naamFileUrl(s.id, s.eps_file, true), download: '' }, icon('download'), 'Download EPS') : null,
+    ].filter(Boolean) : [];
+    dlg.appendChild(h('div', { class: 'drawer-panel' },
+      h('header', { class: 'drawer-header' },
+        h('div', { class: 'drawer-heading' },
+          order && s.title ? h('h2', { class: 'drawer-title', id: titleId, 'data-no-translate': '' }, s.title)
+            : h('h2', { class: 'drawer-title', id: titleId }, order ? 'Print file' : 'Player list'),
+          h('div', { class: 'drawer-sub' },
+            h('span', { class: 'badge badge-accent' }, KIND_LABEL[s.kind]),
+            statusBadge(s.status),
+            forClient ? null : s.client_name ? h('span', { class: 'badge', 'data-no-translate': '' }, s.client_name)
+              : s.demo ? h('span', { class: 'badge' }, 'Demo login') : null,
+            h('span', null, fmtDateTime(s.created_at)),
+            forClient ? null : h('span', { class: 'mono' }, s.id))),
+        closeBtn),
+      h('div', { class: 'drawer-body' },
+        files.length ? h('div', { class: 'drawer-actions' }, files) : null,
+        h('div', { class: 'result-stack' },
+          section('Naam-Nambar Tool', specList([
+            ['Players', typeof s.players === 'number' ? fmtInt(s.players) : ''],
+            ['Sheets or pages', order && s.pages ? fmtInt(s.pages) : ''],
+            ['Formats', order ? (s.formats || []).join(', ') : ''],
+          ]))))));
+    showDialog(dlg, () => {});
   }
 
   /* ---------- a player list read for the Naam-Nambar Tool, whole ---------- */

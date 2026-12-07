@@ -199,6 +199,8 @@ PARTNER_ROUTES = (
     ("POST", re.compile(r"/api/jobs/[^/]+/downloads")),
     ("GET", re.compile(r"/api/jobs/[^/]+/downloads")),
     ("GET", re.compile(r"/files/[^/]+/[^/]+")),
+    # the Naam-Nambar Tool's jobs as History's cards (2026-12-07): what was made and when, no text, cost or file
+    ("GET", re.compile(r"/api/naam/history")),
 )
 
 

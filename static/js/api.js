@@ -460,6 +460,19 @@ export const api = {
     return request('DELETE', `${NAAM_API}/readings/${seg(id)}`);
   },
 
+  /** The Naam-Nambar Tool's jobs as History's cards: print files made and lists read, of the pages the login may see
+   * (the same three choices as listJobs). `kind`: 'naam_order' or 'naam_list' alone. No text, model or cost in it. */
+  naamHistory({ limit, kind, clients, client, demo } = {}) {
+    const q = new URLSearchParams();
+    if (limit) q.set('limit', String(limit));
+    if (kind) q.set('kind', kind);
+    if (clients) q.set('clients', '1');
+    if (client) q.set('client', client);
+    if (demo) q.set('demo', '1');
+    const qs = q.toString();
+    return request('GET', `${NAAM_API}/history${qs ? `?${qs}` : ''}`);
+  },
+
   naamOrders(page) {
     return request('GET', `${NAAM_API}/orders?page=${seg(page)}`);
   },
