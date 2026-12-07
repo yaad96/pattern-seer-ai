@@ -440,11 +440,6 @@ export const api = {
     return upload(`${NAAM_API}/uploads`, form, onProgress);
   },
 
-  /** GET /api/naam/uploads/{set} -> {set, panels}: which panels a set of uploads still holds (404 when it is gone). */
-  naamUploads(setId, page) {
-    return request('GET', `${NAAM_API}/uploads/${seg(setId)}?page=${seg(page)}`);
-  },
-
   /** POST /api/naam/uploads/{set}/pieces: which pieces of an uploaded file that holds several on one sheet are
    * which panels. `use`: [{n, kind, turn}] (turn: quarter turns clockwise, 0 to 270) -> {set, panels, filled}. */
   naamUploadPieces(setId, page, use) {

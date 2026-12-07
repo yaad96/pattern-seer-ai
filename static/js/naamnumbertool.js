@@ -309,9 +309,9 @@ function shapeDiagram(kind, outline) {
 }
 
 /** A small picture of the file the upload step asks for: one sheet with every piece on it, the front and the back on
- * their sides with the necks together, two sleeves and a strip under them. It is the same for everybody and shows
- * nothing of what was uploaded (the owner, 2026-12-07: the picture beside "Choose file" "should be a generic photo,
- * not something from my upload"). */
+ * their sides with the necks together, two sleeves and a strip under them. It is the same for everybody: it stands
+ * beside "Choose file" until a file has given the design (the owner, 2026-12-07: the picture there "should be a
+ * generic photo, not something from my upload"; a freshly loaded page showed an earlier upload's panels). */
 function sheetDiagram() {
   const svg = s('svg', { viewBox: '0 0 120 84', class: 'naam-dia', 'aria-hidden': 'true', focusable: 'false' });
   svg.appendChild(s('rect', { x: 7, y: 6, width: 106, height: 72, class: 'naam-dia-sheet' }));
@@ -372,7 +372,9 @@ export async function initNaam(root, { page, keyPrefix }) {
       // never saved: on a freshly loaded page no panel job is chosen, so "Finalize Panel" is off until one is picked
       // (the owner, 2026-12-04: it "should be disabled until one panel is selected")
       jobId: '',
-      uploadId: typeof saved.uploadId === 'string' ? saved.uploadId : '', // the server's set of this browser's uploaded panels
+      // never saved either: a freshly loaded page has no uploaded design, and the picture beside "Choose file" is
+      // the generic one until a file is chosen in this visit (the owner, 2026-12-07: "not something from my upload")
+      uploadId: '', // the server's set of the file uploaded in this visit
       panels: {}, // the uploaded panels by kind: {name, v}; v changes with each upload, so its preview is fetched afresh
       orderId: '', // an earlier order whose uploaded panels are used (after "Open again")
       final: false, // "Finalize Panel" was pressed in this visit: only then is anything else shown or worked out
@@ -385,22 +387,8 @@ export async function initNaam(root, { page, keyPrefix }) {
     pollTimer: 0,
   };
 
-  if (state.design.uploadId) { // the panels uploaded before a reload are still on the server, unless they got old
-    try {
-      const kept = await api.naamUploads(state.design.uploadId, page);
-      const names = saved.panelNames && typeof saved.panelNames === 'object' ? saved.panelNames : {};
-      for (const kind of kept.panels) state.design.panels[kind] = { name: typeof names[kind] === 'string' ? names[kind] : '', v: 1 };
-    } catch (_) {
-      state.design.uploadId = '';
-    }
-  }
-
   function remember() {
-    const d = state.design;
-    storage.set(KEY, {
-      spec: { ...state.spec, title: '' }, mode: d.mode, uploadId: d.uploadId, face: MET, // face: see firstLayout
-      panelNames: d.orderId ? {} : Object.fromEntries(KINDS.filter((kind) => d.panels[kind]).map((kind) => [kind, d.panels[kind].name])),
-    });
+    storage.set(KEY, { spec: { ...state.spec, title: '' }, mode: state.design.mode, face: MET }); // face: see firstLayout
   }
 
   const inchFields = []; // the fields that show a share of the plan in inches (see inchInput)
@@ -661,12 +649,16 @@ export async function initNaam(root, { page, keyPrefix }) {
     show();
     return { el: h('div', { class: 'naam-up' }, choose, name, input), show };
   })();
-  // Beside the button: a generic picture of such a file, never the uploaded panels themselves (the owner,
-  // 2026-12-07: it "should be a generic photo, not something from my upload"). What was uploaded shows in the box of
-  // pieces and, once finalized, in the design's card and the preview.
+  // Beside the button: a generic picture of such a file until a file has given the design, and from then on the
+  // design's own panels, as the panel jobs are shown (syncDesign). The owner, 2026-12-07: the picture "should be a
+  // generic photo, not something from my upload", and then: "after i click on 'ei piece gulo byabohar korun', the
+  // selected pieces should be rendered in the thumbnail preview". So nothing of an earlier visit shows there: an
+  // upload is not kept over a reload.
+  const uploadSet = h('div', { class: 'naam-up-set' });
+  const genericSheet = sheetDiagram();
   // One short line under the button and no more: the owner, 2026-12-07 ("Do not be too verbose in anything, it only
   // creates more confusion"). Three paragraphs stood here, then two lines for three slots.
-  uploads.appendChild(h('div', { class: 'naam-uploads-row' }, h('div', { class: 'naam-up-set' }, sheetDiagram()), h('div', { class: 'naam-up-list' }, fileRow.el,
+  uploads.appendChild(h('div', { class: 'naam-uploads-row' }, uploadSet, h('div', { class: 'naam-up-list' }, fileRow.el,
     h('p', { class: 'hint' }, config.eps
       ? 'Upload one PDF or EPS file that holds all the pieces on one sheet. Then say which piece is the front and which the back.'
       : 'Upload one PDF file that holds all the pieces on one sheet. Then say which piece is the front and which the back.'))));
@@ -720,6 +712,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   function syncDesign() {
     jobGrid.hidden = design.mode !== 'job';
     uploads.hidden = design.mode !== 'upload';
+    if (design.mode === 'upload') replace(uploadSet, KINDS.some((kind) => design.panels[kind]) ? panelSet(uploadedUrl) : genericSheet);
     finalizeBtn.disabled = !designReady();
   }
 
