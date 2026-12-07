@@ -308,6 +308,21 @@ function shapeDiagram(kind, outline) {
   return svg;
 }
 
+/** A small picture of the file the upload step asks for: one sheet with every piece on it, the front and the back on
+ * their sides with the necks together, two sleeves and a strip under them. It is the same for everybody and shows
+ * nothing of what was uploaded (the owner, 2026-12-07: the picture beside "Choose file" "should be a generic photo,
+ * not something from my upload"). */
+function sheetDiagram() {
+  const svg = s('svg', { viewBox: '0 0 120 84', class: 'naam-dia', 'aria-hidden': 'true', focusable: 'false' });
+  svg.appendChild(s('rect', { x: 7, y: 6, width: 106, height: 72, class: 'naam-dia-sheet' }));
+  svg.appendChild(diagramPiece('front', 11, 10, 30, 48, 1));
+  svg.appendChild(diagramPiece('back', 61, 10, 30, 48, -1));
+  svg.appendChild(diagramPiece('sleeve', 11, 45, 30, 13));
+  svg.appendChild(diagramPiece('sleeve', 44, 45, 30, 13));
+  svg.appendChild(diagramPiece('sleeve', 11, 63, 63, 6)); // the collar's strip
+  return svg;
+}
+
 /** A setting's choices once more as small pictures with a few words each, under the buttons that choose: the one
  * chosen is marked, and a click on a picture chooses it too. `items`: [{value, title, text, picture}]. */
 function pictureChoices(items, choose) {
@@ -404,9 +419,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   const design = state.design;
   const jobGrid = h('div', { class: 'naam-jobs' });
   const uploads = h('div', { class: 'naam-uploads' });
-  const slots = {};
-  const sending = new Set(); // the panels whose pictures are on their way to the server
-  let queue = Promise.resolve(); // one upload at a time: the first starts the set that the next ones join
+  let sending = false; // the design's file is on its way to the server
 
   function currentJob() {
     return state.jobs.find((job) => job.id === design.jobId) || null;
@@ -484,95 +497,180 @@ export async function initNaam(root, { page, keyPrefix }) {
     }));
   }
 
-  /** Send a chosen picture to the server, in the background; its row in the uploads box shows how far it is. */
-  function upload(kind, file) {
+  /** What an uploaded file gave becomes the design: its own set on the server and the panels it filled. Whatever
+   * was uploaded before, or taken from an earlier order, is left behind. */
+  function take(setId, kinds, name) {
+    const v = Date.now(); // new with each file: its previews are fetched afresh, and the list's design is told apart
+    design.orderId = '';
+    design.uploadId = setId;
+    design.panels = Object.fromEntries(kinds.map((kind) => [kind, { name, v }]));
+  }
+
+  /** Send the chosen file to the server, in the background; its row in the uploads box shows how far it is. One file
+   * is the whole design (the owner, 2026-12-07: "make the upload form to take only 1 file ... thats kind of the
+   * norm"): it starts a set of its own on the server, and what it gives takes the place of what was there. */
+  async function upload(file) {
     if (file.size > config.max_panel_mb * 1024 * 1024) {
       toast(`“${file.name}” is larger than ${config.max_panel_mb} MB.`, { kind: 'error' });
       return;
     }
-    const row = uploadsBox.add(
-      h('span', null, h('span', null, KIND_LABEL[kind]), ' · ', h('span', { 'data-no-translate': '' }, file.name)), file.name);
-    sending.add(kind);
-    slots[kind].show();
+    const row = uploadsBox.add(h('span', { 'data-no-translate': '' }, file.name), file.name);
+    sending = true;
+    piecesBox.close(); // an earlier file's pieces are no longer the question
+    fileRow.show();
     syncDesign();
-    queue = queue.then(async () => {
-      if (design.orderId) { // pictures from an earlier order are replaced as a whole
-        design.orderId = '';
-        design.panels = {};
-      }
-      const call = api.naamUpload({ page, setId: design.uploadId, kind, file }, (fraction) => row.progress(fraction));
-      row.start(call.abort);
-      try {
-        const res = await call.promise;
-        if (res.set !== design.uploadId) design.panels = {}; // the earlier set had got old: this one starts anew
-        design.uploadId = res.set;
-        // a picture is the panel it was chosen for; a designer's PDF with several pages is the front,
-        // the back and the sleeve, in that order (res.filled)
-        const filled = Array.isArray(res.filled) && res.filled.length ? res.filled : [kind];
-        for (const which of filled) design.panels[which] = { name: file.name, v: Date.now() };
-        row.done();
+    // kind: the panel that a file of one piece is. A sheet of several pieces fills none (res.sheet), and for a file
+    // of several pages the server says which panels it filled (res.filled)
+    const call = api.naamUpload({ page, setId: '', kind: 'front', file }, (fraction) => row.progress(fraction));
+    row.start(call.abort);
+    try {
+      const res = await call.promise;
+      row.done();
+      if (res.sheet && Array.isArray(res.sheet.pieces) && res.sheet.pieces.length) {
+        // several pieces on one sheet (a front and a back side by side): the file does not say which piece is
+        // which, so the person does (piecesBox), and only then is it the design
+        piecesBox.open(res.set, res.sheet.pieces, file.name);
+      } else {
+        const filled = Array.isArray(res.filled) && res.filled.length ? res.filled : ['front'];
+        take(res.set, filled, file.name);
         if (filled.length > 1) toast('This file has several pages. They were taken as the front, the back and the sleeve, in that order.', { kind: 'info' });
-      } catch (err) {
-        row.fail(err.message);
       }
-      sending.delete(kind);
-      for (const other of KINDS) slots[other].show();
+    } catch (err) {
+      row.fail(err.message);
+    }
+    sending = false;
+    fileRow.show();
+    syncDesign();
+    remember();
+  }
+
+  /* A file that holds several pieces on one sheet (the owner, 2026-12-07, on the print shops' word that clients send
+     one EPS with every piece on it). The server finds the pieces and guesses which is which; no file says, so the
+     person does here: for each piece which panel it is (or none) and, with Turn, which way is up. "Use these pieces"
+     then makes them the design (take); until then, and after "Cancel", the design is what it was. */
+  const piecesBox = (() => {
+    const CHOICES = [{ value: 'front', label: 'Front panel' }, { value: 'back', label: 'Back panel' },
+      { value: 'sleeve', label: 'Sleeve panel' }, { value: '', label: 'Not needed' }];
+    const list = h('div', { class: 'naam-pieces-list' });
+    const useBtn = h('button', { type: 'button', class: 'btn btn-primary btn-sm' }, icon('check'), 'Use these pieces');
+    const cancelBtn = h('button', { type: 'button', class: 'btn btn-ghost btn-sm' }, 'Cancel');
+    const el = h('div', { class: 'naam-pieces', hidden: true },
+      h('p', { class: 'naam-pieces-title' }, 'This file holds several pieces. Which is which?'),
+      h('p', { class: 'hint' }, 'Choose the panel each piece is. Press Turn until the neck is at the top.'),
+      list, h('div', { class: 'naam-pieces-actions' }, useBtn, cancelBtn));
+    let found = [];
+    let setId = ''; // the file's own set on the server
+    let fileName = '';
+    let stamp = 0;
+    const inches = (n) => String(Math.round(n * 10) / 10);
+
+    function draw() {
+      replace(list, found.map((piece) => {
+        const img = h('img', { src: `${naamUploadUrl(setId, `piece_${piece.n}.webp`, page)}&v=${stamp}`, alt: '' });
+        img.style.transform = `rotate(${piece.turn}deg)`;
+        const pick = selectEl(CHOICES, piece.kind, (value) => {
+          // a panel is one piece: the piece that had this panel before gives it up
+          if (value) for (const other of found) if (other !== piece && other.kind === value) other.kind = '';
+          piece.kind = value;
+          draw();
+        });
+        pick.setAttribute('aria-label', 'Which panel this piece is');
+        const turn = h('button', { type: 'button', class: 'btn btn-sm' }, icon('refresh'), 'Turn');
+        turn.addEventListener('click', () => {
+          piece.turn = (piece.turn + 90) % 360;
+          img.style.transform = `rotate(${piece.turn}deg)`;
+        });
+        return h('div', { class: ['naam-piece', piece.kind && 'is-on'], dataset: { piece: String(piece.n) } },
+          h('span', { class: 'naam-piece-frame' }, img),
+          h('span', { class: 'naam-piece-size', 'data-no-translate': '' }, `${inches(piece.w)} × ${inches(piece.h)} in`),
+          pick, turn);
+      }));
+      useBtn.disabled = !found.some((piece) => piece.kind);
+    }
+
+    function close() {
+      found = [];
+      el.hidden = true;
+      replace(list);
+    }
+
+    useBtn.addEventListener('click', async () => {
+      const use = found.filter((piece) => piece.kind).map((piece) => ({ n: piece.n, kind: piece.kind, turn: piece.turn }));
+      if (!use.length) return;
+      setBusy(useBtn, true, 'Working…');
+      try {
+        const res = await api.naamUploadPieces(setId, page, use);
+        take(setId, res.filled || [], fileName);
+        close();
+        toast('The pieces were taken as the panels you chose.', { kind: 'success' });
+      } catch (err) {
+        toast(err.message, { kind: 'error' });
+      }
+      setBusy(useBtn, false);
+      fileRow.show();
       syncDesign();
       remember();
     });
-  }
+    cancelBtn.addEventListener('click', () => {
+      close();
+      syncDesign();
+    });
 
-  function uploadSlot(kind) {
-    // a picture, or (where the server can read them: config.artwork) a designer's own PDF, which the print PDF then
-    // holds as it is (app/naamnumbertool/artwork.py). Only PDF: the owner, 2026-12-03 ("lets just take pdf type inputs")
-    const accept = `image/png,image/jpeg,image/webp${config.artwork ? ',application/pdf,.pdf' : ''}`;
+    return {
+      el,
+      close,
+      isOpen: () => !el.hidden,
+      /** set: the file's set on the server; pieces: [{n, w, h, is, kind, turn}] as the server found and guessed
+       * them; name: the file's. */
+      open(set, pieces, name) {
+        found = pieces.map((piece) => ({ n: piece.n, w: piece.w, h: piece.h, kind: piece.kind || '', turn: piece.turn || 0 }));
+        setId = set;
+        fileName = name;
+        stamp = Date.now();
+        el.hidden = false;
+        draw();
+        el.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+      },
+    };
+  })();
+
+  // The design as one file (the owner, 2026-12-07: "make the upload form to take only 1 file, just like eps i
+  // shared, because thats kind of the norm"); three slots stood here, one for each panel. The file is a designer's
+  // own PDF, which the print PDF then holds as it is (app/naamnumbertool/artwork.py), or an EPS where the server can
+  // read one (config.eps: Ghostscript is there). No .ai: the owner, 2026-12-03 ("lets just take pdf type inputs").
+  // No pictures: the owner, 2026-12-07 ("do not input image anymore"); the server itself still takes one.
+  const fileRow = (() => {
+    const accept = `application/pdf,.pdf${config.eps ? ',application/postscript,.eps' : ''}`;
     const input = h('input', { type: 'file', accept, class: 'visually-hidden', id: uid('naam-file') });
-    const thumb = h('span', { class: 'naam-up-thumb' });
     const name = h('span', { class: 'naam-up-name' });
-    const choose = h('label', { class: 'btn btn-sm', for: input.id }, icon('upload'), 'Choose');
-    const remove = h('button', { type: 'button', class: 'btn btn-sm btn-ghost btn-icon', 'aria-label': 'Remove' }, icon('x'));
+    const choose = h('label', { class: 'btn btn-sm', for: input.id }, icon('upload'), 'Choose file');
     input.addEventListener('change', () => {
       const file = input.files[0];
       input.value = '';
-      if (file) upload(kind, file);
+      if (file) upload(file);
     });
-    remove.addEventListener('click', () => {
-      delete design.panels[kind];
-      if (design.uploadId) api.naamUploadDrop(design.uploadId, kind, page).catch(() => {});
-      show();
-      syncDesign();
-      remember();
-    });
-    const el = h('div', { class: 'naam-up' }, thumb,
-      h('div', { class: 'naam-up-text' }, h('span', { class: 'field-label' }, KIND_LABEL[kind]), name),
-      choose, remove, input);
     function show() {
-      const busy = sending.has(kind);
-      const panel = design.panels[kind];
-      const url = uploadedUrl(kind);
-      replace(thumb, busy ? h('span', { class: 'spinner', 'aria-hidden': 'true' }) : url ? h('img', { src: url, alt: '' }) : icon('image'));
-      if (busy) replace(name, h('span', { class: 'muted' }, 'Uploading…'));
-      else if (panel && panel.name) replace(name, h('span', { 'data-no-translate': '' }, panel.name));
-      else replace(name, h('span', { class: 'muted' }, !panel ? 'No picture' : design.orderId ? 'From the earlier order' : 'Uploaded'));
-      choose.hidden = busy; // one picture of a panel at a time
-      remove.hidden = busy || !panel || Boolean(design.orderId);
+      const held = KINDS.filter((kind) => design.panels[kind]);
+      const names = [...new Set(held.map((kind) => design.panels[kind].name).filter(Boolean))];
+      if (sending) replace(name, h('span', { class: 'spinner', 'aria-hidden': 'true' }), h('span', { class: 'muted' }, 'Uploading…'));
+      else if (names.length) replace(name, h('span', { 'data-no-translate': '' }, names.join(', ')));
+      else replace(name, h('span', { class: 'muted' }, !held.length ? 'No file' : design.orderId ? 'From the earlier order' : 'Uploaded'));
+      choose.hidden = sending; // one file at a time
+      input.disabled = sending;
     }
     show();
-    return { el, show };
-  }
-  const uploadSet = h('div', { class: 'naam-up-set' }); // the uploaded panels together, as the panel jobs are shown
-  const slotList = h('div', { class: 'naam-up-list' });
-  for (const kind of KINDS) {
-    slots[kind] = uploadSlot(kind);
-    slotList.appendChild(slots[kind].el);
-  }
-  uploads.appendChild(h('div', { class: 'naam-uploads-row' }, uploadSet, slotList));
-  uploads.appendChild(h('p', { class: 'hint' },
-    'Upload finished panels, for example with the team’s logo already on them. Front and back: 25 × 34 inches; sleeve: 24 × 14 inches. A picture of other proportions is used from its middle; nothing is stretched.'));
-  if (config.artwork) {
-    uploads.appendChild(h('p', { class: 'hint' },
-      'A panel can also be a PDF, as a designer saves it from Illustrator (File > Save As > Adobe PDF). The print PDF then holds the designer’s own artwork as it is, not a picture of it. A file with several artboards gives the front, the back and the sleeve, in that order.'));
-  }
+    return { el: h('div', { class: 'naam-up' }, choose, name, input), show };
+  })();
+  // Beside the button: a generic picture of such a file, never the uploaded panels themselves (the owner,
+  // 2026-12-07: it "should be a generic photo, not something from my upload"). What was uploaded shows in the box of
+  // pieces and, once finalized, in the design's card and the preview.
+  // One short line under the button and no more: the owner, 2026-12-07 ("Do not be too verbose in anything, it only
+  // creates more confusion"). Three paragraphs stood here, then two lines for three slots.
+  uploads.appendChild(h('div', { class: 'naam-uploads-row' }, h('div', { class: 'naam-up-set' }, sheetDiagram()), h('div', { class: 'naam-up-list' }, fileRow.el,
+    h('p', { class: 'hint' }, config.eps
+      ? 'Upload one PDF or EPS file that holds all the pieces on one sheet. Then say which piece is the front and which the back.'
+      : 'Upload one PDF file that holds all the pieces on one sheet. Then say which piece is the front and which the back.'))));
+  uploads.appendChild(piecesBox.el);
 
   const designMode = segmented({
     legend: 'Where the design comes from',
@@ -589,7 +687,7 @@ export async function initNaam(root, { page, keyPrefix }) {
   // is shown only once this was pressed
   const finalizeBtn = h('button', { type: 'button', class: 'btn btn-primary', disabled: true }, icon('check'), 'Finalize Panel');
   finalizeBtn.addEventListener('click', () => {
-    if (!designRef() || sending.size) return;
+    if (!designReady()) return;
     const mark = designMark();
     if (!sameDesign(state.listFor, mark)) { // another panel: its table starts empty, the order's name too
       if (state.rows.length) toast('This is another panel, so the player list starts empty.', { kind: 'info' });
@@ -612,12 +710,17 @@ export async function initNaam(root, { page, keyPrefix }) {
     build();
   });
 
+  /** Whether there is a design to finalize: one is chosen, no file is on its way, and no uploaded file's pieces are
+   * still waiting to be told apart ("Use these pieces" or "Cancel" comes first). */
+  function designReady() {
+    return Boolean(designRef()) && !sending && !(design.mode === 'upload' && piecesBox.isOpen());
+  }
+
   /** Which way of choosing shows, and whether there is a design to finalize. */
   function syncDesign() {
     jobGrid.hidden = design.mode !== 'job';
     uploads.hidden = design.mode !== 'upload';
-    if (design.mode === 'upload') replace(uploadSet, panelSet(uploadedUrl));
-    finalizeBtn.disabled = !designRef() || sending.size > 0;
+    finalizeBtn.disabled = !designReady();
   }
 
   // ---------- 2. the player list ----------
@@ -1933,7 +2036,7 @@ export async function initNaam(root, { page, keyPrefix }) {
 
   function build() {
     designMode.value = design.mode;
-    for (const kind of KINDS) slots[kind].show();
+    fileRow.show();
     renderJobs();
     syncDesign();
     layout.classList.toggle('is-choosing', !design.final);

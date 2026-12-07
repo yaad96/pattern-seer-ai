@@ -427,8 +427,10 @@ export const api = {
     return request('POST', `${NAAM_API}/orders`, { form });
   },
 
-  /** POST /api/naam/uploads (multipart: file, kind, page, set_id) -> {set, kind, panels, width, height}: one panel
-   * picture stored on the server at once. onProgress: see upload(). Returns {promise, abort()}. */
+  /** POST /api/naam/uploads (multipart: file, kind, page, set_id) -> {set, kind, panels, filled, sheet, ...}: a
+   * design's file stored on the server at once. `filled`: the panels it gave; `sheet`: its pieces, when it holds
+   * several on one sheet and has filled none yet (naamUploadPieces). No setId starts a set of its own. onProgress:
+   * see upload(). Returns {promise, abort()}. */
   naamUpload({ page, setId, kind, file }, onProgress) {
     const form = new FormData();
     form.append('file', file, file.name || `${kind}.png`);
@@ -443,8 +445,10 @@ export const api = {
     return request('GET', `${NAAM_API}/uploads/${seg(setId)}?page=${seg(page)}`);
   },
 
-  naamUploadDrop(setId, kind, page) {
-    return request('DELETE', `${NAAM_API}/uploads/${seg(setId)}/${seg(kind)}?page=${seg(page)}`);
+  /** POST /api/naam/uploads/{set}/pieces: which pieces of an uploaded file that holds several on one sheet are
+   * which panels. `use`: [{n, kind, turn}] (turn: quarter turns clockwise, 0 to 270) -> {set, panels, filled}. */
+  naamUploadPieces(setId, page, use) {
+    return request('POST', `${NAAM_API}/uploads/${seg(setId)}/pieces`, { json: { page: page || '', use } });
   },
 
   /** The lists the server read for the Naam-Nambar Tool (the head admin's alone): History's cards, one whole, delete. */

@@ -56,14 +56,34 @@
 .naam-uploads-row { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); gap: 16px; align-items: start; }
 .naam-up-list { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .naam-uploads { display: flex; flex-direction: column; gap: 10px; }
+/* beside the upload button: a generic picture of a sheet with its pieces, framed as a design's panels are */
+.naam-up-set .naam-dia { border: 1.5px solid var(--border-strong); border-radius: var(--radius); }
+/* the one file a design is uploaded as: its button, and beside it the file's name or how far it is */
 .naam-up { display: flex; align-items: center; gap: 10px; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius); }
-.naam-up-thumb {
-  display: grid; place-items: center; flex: none; width: 48px; height: 62px; overflow: hidden;
-  border-radius: 6px; background: var(--surface-3); color: var(--text-3);
+.naam-up-name { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 12.5px; }
+.naam-up-name > span:last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.naam-up-list .hint { margin: 0; }
+/* a file that holds several pieces on one sheet: each piece with the panel it is and a button to turn it upright */
+.naam-pieces {
+  display: flex; flex-direction: column; gap: 10px; padding: 12px;
+  border: 1px solid var(--accent-border); border-radius: var(--radius); background: var(--accent-soft);
 }
-.naam-up-thumb img { width: 100%; height: 100%; object-fit: cover; }
-.naam-up-text { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.naam-up-name { font-size: 12.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.naam-pieces[hidden] { display: none; }
+.naam-pieces-title { margin: 0; font-weight: 600; color: var(--text); }
+.naam-pieces .hint { margin: 0; }
+.naam-pieces-list { display: flex; flex-wrap: wrap; gap: 12px; }
+.naam-piece {
+  display: flex; flex-direction: column; gap: 6px; width: 156px; padding: 8px;
+  border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface);
+}
+.naam-piece.is-on { border-color: var(--accent); }
+.naam-piece-frame {
+  display: grid; place-items: center; align-self: center; width: 138px; height: 138px; overflow: hidden;
+  border: 1px solid var(--border); border-radius: 6px; background: #fff;  /* paper, in a dark window too */
+}
+.naam-piece-frame img { display: block; max-width: 100%; max-height: 100%; transition: transform 0.15s; }
+.naam-piece-size { font-size: 12px; text-align: center; color: var(--text-3); }
+.naam-pieces-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 /* the names' card and the numbers' card: each has its own colour along the top, behind its header, on its step and in
    the sample at the header's right end, so that the two are told apart at a glance (the owner, 2026-12-02) */
 .naam-card-name { --naam-tone: var(--accent); --naam-tone-soft: var(--accent-soft); --naam-tone-on: var(--accent-contrast); }
