@@ -638,7 +638,8 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
       parts.push(h('div', { class: 'dash-sub' }, 'Refinement'));
     } else if ((job.kind === 'naam_list' || job.kind === 'naam_order') && typeof job.players === 'number') {
       parts.push(h('div', { class: 'dash-sub' }, plural(job.players, 'player', 'players'),
-        job.kind === 'naam_order' && (job.formats || []).length ? h('span', { 'data-no-translate': '' }, ` · ${job.formats.join(', ')}`) : null));
+        job.kind === 'naam_order' && (job.formats || []).length ? h('span', { 'data-no-translate': '' }, ` · ${job.formats.join(', ')}`) : null,
+        job.made_in ? ' · made in Illustrator' : null)); // the plug-in made it: its files are not on the server
     }
     return h('td', null, parts);
   }

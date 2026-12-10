@@ -229,9 +229,10 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     : s.client_name ? h('span', { class: 'job-card-client', 'data-no-translate': '' }, s.client_name)
       : s.demo ? h('span', { class: 'job-card-client' }, 'Demo login') : null);
 
-  /** A print file made with the Naam-Nambar Tool: its name, how many players, in which formats. */
+  /** A print file made with the Naam-Nambar Tool: its name, how many players, in which formats. One made in the
+   * customer's Illustrator (the plug-in) says so: the server has none of its files. */
   function orderCard(s) {
-    const meta = ['Naam-Nambar Tool', playersText(s.players), (s.formats || []).join(', ')];
+    const meta = [s.made_in ? 'Made in Illustrator' : 'Naam-Nambar Tool', playersText(s.players), (s.formats || []).join(', ')];
     return h('button', { type: 'button', class: 'job-card', dataset: { jobId: s.id }, onClick: () => openToolJob(s) },
       h('span', { class: 'job-card-media' }, icon('jersey'),
         s.status !== 'succeeded' ? h('span', { class: 'job-card-status' }, statusBadge(s.status)) : null),
@@ -337,10 +338,11 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
         closeBtn),
       h('div', { class: 'drawer-body' },
         files.length ? h('div', { class: 'drawer-actions' }, files) : null,
+        order && s.made_in ? h('p', { class: 'hint' }, 'Made in Illustrator. Its files are on the computer that made them.') : null,
         h('div', { class: 'result-stack' },
           section('Naam-Nambar Tool', specList([
             ['Players', typeof s.players === 'number' ? fmtInt(s.players) : ''],
-            ['Sheets or pages', order && s.pages ? fmtInt(s.pages) : ''],
+            [s.made_in ? 'Files' : 'Sheets or pages', order && s.pages ? fmtInt(s.pages) : ''],
             ['Formats', order ? (s.formats || []).join(', ') : ''],
           ]))))));
     showDialog(dlg, () => {});

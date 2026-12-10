@@ -137,7 +137,8 @@ function toolRow(job, ids, client) {
     client ? h('td', { 'data-no-translate': '' }, whose(job)) : null,
     h('td', null, h('span', { class: 'muted' }, '–')),
     h('td', null, h('div', { class: 'cb-parts' },
-      h('span', { class: 'cb-part' }, h('span', null, list ? 'Naam-Nambar Tool: player list read' : 'Naam-Nambar Tool: print file')),
+      h('span', { class: 'cb-part' }, h('span', null, list ? 'Naam-Nambar Tool: player list read'
+        : job.made_in ? 'Naam-Nambar Tool: made in Illustrator' : 'Naam-Nambar Tool: print file')),
       typeof job.players === 'number' ? h('span', { class: 'cb-part' }, h('span', null, 'Players'), ' ', h('strong', { 'data-no-translate': '' }, String(job.players))) : null,
       job.title ? h('span', { class: 'cb-part', 'data-no-translate': '' }, job.title) : null,
       (job.formats || []).map((format) => h('span', { class: 'cb-part', 'data-no-translate': '' }, format)))),

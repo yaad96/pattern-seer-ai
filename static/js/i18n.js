@@ -778,6 +778,9 @@ const BN = new Map(Object.entries({
   'Print file': 'প্রিন্ট ফাইল',
   'Print files': 'প্রিন্ট ফাইল',
   'Sheets or pages': 'শিট বা পেজ',
+  // a job the Illustrator plug-in made: the server has none of its files
+  'Made in Illustrator': 'Illustrator-এ বানানো',
+  'Made in Illustrator. Its files are on the computer that made them.': 'Illustrator-এ বানানো। ফাইলগুলো যে কম্পিউটারে বানানো হয়েছে সেখানেই আছে।',
   'Formats': 'ফরম্যাট',
   'Team or order name': 'টিম বা অর্ডারের নাম',
   'Paste the list here': 'লিস্টটি এখানে পেস্ট করুন',
@@ -878,6 +881,7 @@ const BN = new Map(Object.entries({
   'Free': 'ফ্রি',
   'Naam-Nambar Tool: player list read': 'নাম-নাম্বার টুল: প্লেয়ার লিস্ট পড়া',
   'Naam-Nambar Tool: print file': 'নাম-নাম্বার টুল: প্রিন্ট ফাইল',
+  'Naam-Nambar Tool: made in Illustrator': 'নাম-নাম্বার টুল: Illustrator-এ বানানো',
   'Print file (names and numbers)': 'প্রিন্ট ফাইল (নাম ও নাম্বার)',
   'Jersey sizes (S to 2XL)': 'জার্সির সাইজ (S থেকে 2XL)',
   'Sample blocks (made-up sizes)': 'নমুনা ব্লক (বানানো সাইজ)',
