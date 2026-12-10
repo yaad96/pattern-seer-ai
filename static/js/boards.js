@@ -15,7 +15,7 @@
  * (app/main.py, app/tokens.py, app/payments.py).
  */
 import { api, newRequestId } from './api.js';
-import { h, icon, replace, fmtDateTime, fmtInt, storage } from './dom.js';
+import { h, icon, replace, fmtDateTime, fmtInt, storage, DHAKA, dayIn, bothClocks } from './dom.js';
 import { jobsTable, pricesParts } from './tokenviews.js';
 import { callout, closeDialog, confirmDialog, copyText, field, inputEl, loadingRow, modal, segmented, setBusy, toast } from './ui.js';
 
@@ -53,10 +53,9 @@ export function card(title, body, { note, actions, bodyClass } = {}) {
     h('div', { class: ['card-body', bodyClass] }, body));
 }
 
+/** The day a job is listed under: its day in Dhaka, the first of the app's two clocks (dom.js). */
 function dayOf(iso) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return dayIn(iso, DHAKA);
 }
 
 function dayLabel(key) {
@@ -104,6 +103,8 @@ export function startBoard(options) {
   const panel = h('div', { class: 'dash-body board-panel', role: 'tabpanel' }, loadingRow('Loading…'));
   replace(board,
     h('div', { class: 'history-toolbar' }, h('h2', null, title), h('span', { class: 'spacer' }), toolbar, refreshBtn),
+    // said once where two times stand side by side: the Supreme dashboard (the Partner dashboard has Dhaka's alone)
+    bothClocks() ? h('p', { class: 'hint' }, 'Times are Dhaka time; Fairfax, VA time is in brackets.') : null,
     tabBar, panel);
 
   /* ---------- where we are: the tab and, on Clients, the open client ---------- */

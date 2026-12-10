@@ -11,7 +11,7 @@
  * day, by output type), `jobs` (every job day by day), `site` (the switch), and `filters`, one bar for both tabs.
  */
 import { api, fileUrl } from './api.js';
-import { h, icon, replace, fmtDateTime, fmtInt, fmtSeconds, fmtUsd, storage } from './dom.js';
+import { h, icon, replace, fmtDateTime, fmtInt, fmtSeconds, fmtUsd, storage, DHAKA, FAIRFAX, dayIn, clockIn } from './dom.js';
 import { statusBadge } from './jobs.js';
 import { modelLabel } from './results.js';
 import { TOKEN_ITEMS } from './tokens.js';
@@ -30,11 +30,11 @@ const money = (v) => `$${v >= 1 ? v.toFixed(2) : v.toFixed(3)}`;
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const callTime = (c) => c.finished_at || c.started_at || '';
 
+/** The app's two clocks (dom.js): `zone` is 'dhaka' or 'fairfax'. */
+const zoneOf = (zone) => (zone === 'fairfax' ? FAIRFAX : DHAKA);
+
 function dayKey(iso, zone) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  if (zone === 'utc') return d.toISOString().slice(0, 10);
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return dayIn(iso, zoneOf(zone));
 }
 
 /** "Sat, 7 Nov 2026" for a day key (shown as that calendar day, whatever the zone). */
@@ -44,9 +44,7 @@ function dayLabel(key, opts = { weekday: 'short', day: 'numeric', month: 'short'
 }
 
 function clockTime(iso, zone) {
-  const d = new Date(iso);
-  if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', ...(zone === 'utc' ? { timeZone: 'UTC' } : {}) });
+  return clockIn(iso, zoneOf(zone));
 }
 
 /** The output types in English (the catalog's labels are the Bangla shown on the pages). */
@@ -96,7 +94,10 @@ const OPENS = 'Open this job: its pictures, downloads, prompts and API calls';
 export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
   const say = (message, kind) => toast(message, { kind, raw: true });
   const saved = storage.get(PREFS_KEY, {}) || {};
-  const prefs = { range: '30', zone: 'utc', who: 'all', type: 'all', machine: 'all', ...saved };
+  // days and hours by one of the app's two clocks, Dhaka's at first; a choice kept from when this tab offered UTC
+  // and the computer's own time is let go
+  if (saved.zone !== 'dhaka' && saved.zone !== 'fairfax') delete saved.zone;
+  const prefs = { range: '30', zone: 'dhaka', who: 'all', type: 'all', machine: 'all', ...saved };
   let report = null;
   let loading = false;
   let seq = 0;
@@ -111,7 +112,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
     return s;
   };
   const range = control('Period', 'range', [['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days'], ['0', 'All']], true);
-  const zone = control('Days by', 'zone', [['utc', 'UTC (like the OpenAI bill)'], ['local', 'This computer’s time']], false);
+  const zone = control('Days by', 'zone', [['dhaka', 'Dhaka time'], ['fairfax', 'Fairfax, VA time']], false);
   const who = control('Login', 'who', [['all', 'All'], ['studio', 'Head admin login'], ['demo', 'Demo login'],
     ['client', 'Client logins']], false); // a client page's own login (app/clients.py): job.client
   const typeSel = h('select', { class: 'select', 'aria-label': 'Output type' });

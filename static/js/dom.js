@@ -123,10 +123,44 @@ export function fmtClock(ms) {
   return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
 }
 
+/** The app keeps two clocks and no other (the owner, 2026-12-10: "lets just have 2 timezones across the whole app.
+ * Fairfax, VA and Dhaka", then: "ffx, va time only in supreme, in all other dashboards, just show dhaka").
+ * Dhaka's is the first: every page writes a time in it, and every page but one in it alone. On the Supreme
+ * dashboard the owner's own clock, in Fairfax, Virginia, stands beside it in brackets. Neither follows the zone
+ * of the device one is looking from. */
+export const DHAKA = 'Asia/Dhaka';
+export const FAIRFAX = 'America/New_York'; // Fairfax, Virginia: US Eastern time, its summer hour included
+
+/** The calendar day a moment falls on in a zone, as "YYYY-MM-DD" ('' for no date). */
+export function dayIn(iso, zone) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const parts = {};
+  for (const part of new Intl.DateTimeFormat('en-US', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(d)) {
+    parts[part.type] = part.value;
+  }
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+/** The hour and minute of a moment on a zone's clock. */
+export function clockIn(iso, zone) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit', timeZone: zone });
+}
+
+/** Whether this page writes Fairfax's time beside Dhaka's: the Supreme dashboard alone. */
+export const bothClocks = () => typeof window !== 'undefined' && window.location.pathname.indexOf('/supreme-dashboard') === 0;
+
 export function fmtDateTime(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '';
-  return d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const dhaka = d.toLocaleString(undefined, { year: 'numeric', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: DHAKA });
+  if (!bothClocks()) return dhaka;
+  // Fairfax is ten or eleven hours behind: its hour, and its date too where that is another day there
+  const there = dayIn(d, DHAKA) === dayIn(d, FAIRFAX) ? clockIn(d, FAIRFAX)
+    : d.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: FAIRFAX });
+  return `${dhaka} (Fairfax ${there})`;
 }
 
 const rtf = typeof Intl !== 'undefined' && Intl.RelativeTimeFormat
