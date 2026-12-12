@@ -136,6 +136,7 @@ def credentials_role(settings: Settings, username: str, password: str,
 PAGE_ROUTES = (
     ("GET", re.compile(r"/static/.+")),
     ("GET", re.compile(r"/api/config")),
+    ("GET", re.compile(r"/api/plugin/(latest|update|download)")),  # Illustrator plug-in self-update
     ("GET", re.compile(r"/api/tokens/balance")),  # a client page's purse (the demo login just gets "no purse")
     ("GET", re.compile(r"/api/tokens/mine")),  # a client page's "Customer dashboard" tab (likewise)
     ("POST", re.compile(r"/api/pay/requests")),  # "Buy tokens" there: a bKash payment to be checked (client logins)

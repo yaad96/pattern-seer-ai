@@ -672,6 +672,76 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             },
         }
 
+    _plugin_ver_re = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[A-Za-z0-9_-]+)?$")
+    _plugin_zip_re = re.compile(r"^[A-Za-z0-9._-]+\.zip$")
+    _plugin_sha_re = re.compile(r"^[0-9a-f]{64}$")
+    _plugin_dir = settings.output_dir / "plugin"
+
+    def read_plugin_latest() -> dict | None:
+        """Metadata of the released Illustrator plug-in package in outputs/plugin, or None if missing/invalid."""
+        meta_path = _plugin_dir / "latest.json"
+        if not meta_path.is_file():
+            return None
+        try:
+            raw = json.loads(meta_path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return None
+        if not isinstance(raw, dict):
+            return None
+        version = raw.get("version")
+        zip_name = raw.get("zip_name")
+        zip_sha256 = raw.get("zip_sha256")
+        update_sha256 = raw.get("update_sha256")
+        zip_bytes = raw.get("zip_bytes")
+        update_bytes = raw.get("update_bytes")
+        if (
+            not isinstance(version, str) or not _plugin_ver_re.fullmatch(version)
+            or not isinstance(zip_name, str) or not _plugin_zip_re.fullmatch(zip_name)
+            or not isinstance(zip_sha256, str) or not _plugin_sha_re.fullmatch(zip_sha256)
+            or not isinstance(update_sha256, str) or not _plugin_sha_re.fullmatch(update_sha256)
+            or not isinstance(zip_bytes, int) or isinstance(zip_bytes, bool) or zip_bytes <= 0
+            or not isinstance(update_bytes, int) or isinstance(update_bytes, bool) or update_bytes <= 0
+        ):
+            return None
+        if not (_plugin_dir / "update.json.gz").is_file() or not (_plugin_dir / zip_name).is_file():
+            return None
+        return {
+            "version": version,
+            "zip_name": zip_name,
+            "zip_sha256": zip_sha256,
+            "zip_bytes": zip_bytes,
+            "update_sha256": update_sha256,
+            "update_bytes": update_bytes,
+        }
+
+    @app.get("/api/plugin/latest")
+    async def plugin_latest() -> JSONResponse:
+        info = read_plugin_latest()
+        body = {"available": True, **info} if info else {"available": False}
+        return JSONResponse(body, headers={"Cache-Control": "no-store"})
+
+    @app.get("/api/plugin/update")
+    async def plugin_update() -> FileResponse:
+        if not read_plugin_latest():
+            raise HTTPException(404, "No plug-in update is available.")
+        return FileResponse(
+            _plugin_dir / "update.json.gz",
+            media_type="application/gzip",
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.get("/api/plugin/download")
+    async def plugin_download() -> FileResponse:
+        info = read_plugin_latest()
+        if not info:
+            raise HTTPException(404, "No plug-in package is available.")
+        return FileResponse(
+            _plugin_dir / info["zip_name"],
+            media_type="application/zip",
+            filename=info["zip_name"],
+            headers={"Cache-Control": "no-store"},
+        )
+
     @app.get("/api/admin/site")
     async def site_state(request: Request) -> dict:
         """The dashboard's site switch (studio login only): {closed, since}."""

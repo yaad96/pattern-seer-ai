@@ -292,3 +292,48 @@ def test_interrupted_jobs_marked_failed_on_startup(tmp_path):
     with TestClient(create_app(settings)) as c:
         job = c.get(f"/api/jobs/{stuck.id}").json()
     assert job["status"] == "failed" and "restarted" in job["error"]
+
+
+def test_plugin_update_routes(tmp_path):
+    import hashlib
+    import json
+
+    settings = make_settings(tmp_path, app_password="pw", demo_password="demo", partner_password="part")
+    pdir = settings.output_dir / "plugin"
+    with TestClient(create_app(settings)) as c:
+        assert c.post("/login", data={"username": "demo", "password": "demo", "next": "/customerep"}).status_code == 200
+        assert c.get("/api/plugin/latest").json() == {"available": False}
+        assert c.get("/api/plugin/update").status_code == 404
+        assert c.get("/api/plugin/download").status_code == 404
+
+        pdir.mkdir(parents=True, exist_ok=True)
+        upd_bytes = b"\x1f\x8b\x08\x00test-update"
+        zip_bytes = b"PK\x03\x04test-zip"
+        (pdir / "update.json.gz").write_bytes(upd_bytes)
+        (pdir / "PatternSeer-0.9.0.beta2.zip").write_bytes(zip_bytes)
+        meta = {
+            "version": "0.9.0.beta2",
+            "zip_name": "PatternSeer-0.9.0.beta2.zip",
+            "zip_sha256": hashlib.sha256(zip_bytes).hexdigest(),
+            "zip_bytes": len(zip_bytes),
+            "update_sha256": hashlib.sha256(upd_bytes).hexdigest(),
+            "update_bytes": len(upd_bytes),
+        }
+        (pdir / "latest.json").write_text(json.dumps(meta), encoding="utf-8")
+
+        got = c.get("/api/plugin/latest")
+        assert got.status_code == 200 and got.json()["available"] is True and got.json()["version"] == "0.9.0.beta2"
+        assert c.get("/api/plugin/update").content == upd_bytes
+        dl = c.get("/api/plugin/download")
+        assert dl.status_code == 200 and dl.content == zip_bytes
+
+        bad = dict(meta, zip_name="../escape.zip")
+        (pdir / "latest.json").write_text(json.dumps(bad), encoding="utf-8")
+        assert c.get("/api/plugin/latest").json() == {"available": False}
+
+    # Auth enforcement: anonymous 401, partner 403
+    with TestClient(create_app(settings)) as anon:
+        assert anon.get("/api/plugin/latest").status_code == 401
+    with TestClient(create_app(settings)) as part:
+        part.post("/login", data={"username": "partner", "password": "part", "next": "/partner-dashboard"}, follow_redirects=False)
+        assert part.get("/api/plugin/latest").status_code == 403
