@@ -86,7 +86,7 @@ export function statusBadge(status) {
 }
 
 const PANEL_NAMES = { front: 'Front', back: 'Back', sleeve: 'Sleeve' };
-const PILL_TEXT = { wait: 'Queued', busy: 'Making', done: 'Ready', failed: 'Failed' };
+const PILL_TEXT = { wait: 'Waiting', busy: 'Making', done: 'Ready', failed: 'Failed' };
 
 function panelState(panel, variants, stage) {
   const v = variants.find((item) => item.panel === panel);

@@ -791,6 +791,7 @@ export function initDesign(root, { customer = false, keyPrefix = null, client = 
     if (!turn) return;
     if (turn.unwatch) turn.unwatch();
     if (turn.progress) turn.progress.stop();
+    for (const url of turn.objectUrls) URL.revokeObjectURL(url);
     turn.clientEl.remove();
     turn.aiEl.remove();
     state.turns = state.turns.filter((t) => t !== turn);

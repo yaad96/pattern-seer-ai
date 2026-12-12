@@ -18,7 +18,9 @@ import re
 import time
 import unicodedata
 import zlib
+from collections import deque
 from collections.abc import Iterable
+from pathlib import Path
 
 import numpy as np
 from PIL import Image
@@ -28,7 +30,9 @@ from app.imaging.io import flatten_onto_white
 from app.imaging.layers import ColorLayer, Subpath, VectorArt
 
 A85_LINE_WIDTH = 76
+_A85_CHUNK_BYTES = 4 * A85_LINE_WIDTH * 4096  # exact multiple of 4 input bytes and 76-char lines (~1.2 MB)
 MAX_TITLE = 100
+MAX_COMPOUND_ANCHORS = 8000  # stay well below Illustrator's 32,000-anchor per-path limit
 
 _PROLOG = (
     "%%BeginProlog",
@@ -86,7 +90,7 @@ def svg_to_eps(svg: str, *, width_pt: float, height_pt: float, title: str = "jer
 
 
 def vector_to_eps(art: VectorArt, *, width_pt: float, height_pt: float, title: str = "jersey-design") -> bytes:
-    """Vector EPS (LanguageLevel 2) of traced colour layers: one compound path per layer, in paint order."""
+    """Vector EPS (LanguageLevel 2) of traced colour layers: compound path(s) per layer, in paint order."""
     _check_page(width_pt, height_pt)
     _check_art(art)
     sx, sy, ty = _flip_scale(width_pt, height_pt, art.width, art.height)
@@ -109,6 +113,13 @@ def is_current_eps(head: bytes) -> bool:
 def eps_size(eps: bytes) -> tuple[float, float]:
     """Width and height in points (the HiResBoundingBox) of an EPS file written by this module."""
     width_pt, height_pt, _, _ = _own_eps(eps)
+    return width_pt, height_pt
+
+
+def eps_file_size(path: Path) -> tuple[float, float]:
+    """Width and height in points (the HiResBoundingBox) of an EPS file on disk written by this module."""
+    with path.open("rb") as fh:
+        width_pt, height_pt, _ = _read_eps_header(fh)
     return width_pt, height_pt
 
 
@@ -142,14 +153,61 @@ def combine_eps(
     return _document(body, width_pt=width_pt, height_pt=height_pt, title=title, language_level=level)
 
 
+def combine_eps_files(
+    parts: list[tuple[Path, float, float]],
+    dest: Path,
+    *,
+    width_pt: float,
+    height_pt: float,
+    title: str = "jersey-design",
+) -> None:
+    """Streaming equivalent of `combine_eps`: reads EPS parts from disk and writes the combined EPS to `dest`
+    in O(1) memory without buffering full files or decoded line lists in RAM."""
+    _check_page(width_pt, height_pt)
+    validated: list[tuple[Path, float, float, float, float, int, int]] = []
+    level = 2
+    for src, x, y in parts:
+        part_width, part_height, part_level, body_start, body_end = _inspect_eps_file(src)
+        fits = all(math.isfinite(v) for v in (x, y)) and min(x, y) > -0.01
+        if not fits or x + part_width > width_pt + 0.01 or y + part_height > height_pt + 0.01:
+            raise ValueError("A placed EPS file does not fit on the page.")
+        level = max(level, part_level)
+        validated.append((src, x, y, part_width, part_height, body_start, body_end))
+    with dest.open("wb") as out:
+        head = _header_lines(width_pt=width_pt, height_pt=height_pt, title=title, language_level=level)
+        out.write(("\n".join(head) + "\n").encode("ascii"))
+        for src, x, y, part_width, part_height, body_start, body_end in validated:
+            out.write(
+                (
+                    f"gsave\n{_num(x, 4)} {_num(y, 4)} translate\n"
+                    f"0 0 {_num(part_width, 4)} {_num(part_height, 4)} rectclip\n"
+                ).encode("ascii")
+            )
+            remaining = body_end - body_start
+            if remaining > 0:
+                with src.open("rb") as fh:
+                    fh.seek(body_start)
+                    while remaining > 0:
+                        chunk = fh.read(min(65536, remaining))
+                        if not chunk:
+                            raise ValueError("A placed EPS file was truncated while copying.")
+                        out.write(chunk)
+                        remaining -= len(chunk)
+            out.write(b"grestore\n")
+        out.write(("\n".join(_PAGE_END) + "\n").encode("ascii"))
+
+
 def raster_eps(img: Image.Image, *, width_pt: float, height_pt: float, title: str = "jersey-design") -> bytes:
     """Raster EPS (LanguageLevel 3): the exact RGB pixels (alpha flattened onto white), Flate + ASCII85."""
     _check_page(width_pt, height_pt)
     rgb = flatten_onto_white(img)
     w, h = rgb.size
-    data = _ascii85_lines(zlib.compress(rgb.tobytes(), 6))
-    data[-1] += "~>"
-    body = [
+    compressed = zlib.compress(rgb.tobytes(), 6)
+    del rgb
+    a85 = _ascii85_bytes(compressed)
+    del compressed
+    head = (
+        *_header_lines(width_pt=width_pt, height_pt=height_pt, title=title, language_level=3),
         f"{_num(width_pt, 4)} {_num(height_pt, 4)} scale",
         "/DeviceRGB setcolorspace",
         "/JHSData currentfile /ASCII85Decode filter def",
@@ -158,9 +216,10 @@ def raster_eps(img: Image.Image, *, width_pt: float, height_pt: float, title: st
         f"{{ << /ImageType 1 /Width {w} /Height {h} /BitsPerComponent 8 /Decode [0 1 0 1 0 1]",
         f"/ImageMatrix [{w} 0 0 -{h} 0 {h}] /DataSource JHSData /FlateDecode filter >> image",
         "JHSData flushfile } exec",
-        *data,
-    ]
-    return _document(body, width_pt=width_pt, height_pt=height_pt, title=title, language_level=3)
+    )
+    prefix = ("\n".join(head) + "\n").encode("ascii")
+    suffix = ("\n" + "\n".join(_PAGE_END) + "\n").encode("ascii")
+    return prefix + a85 + b"~>" + suffix
 
 
 # ---------------------------------------------------------------------------
@@ -282,13 +341,99 @@ def _check_art(art: VectorArt) -> None:
             raise ValueError(f"Layer colour {layer.rgb!r} is not three integers from 0 to 255.")
 
 
-def _layer_ops(layer: ColorLayer, fill_op: str) -> list[str]:
-    """One colour layer as ONE compound path: `r g b rg`, m/l/c/h for every subpath, then a single fill."""
+def _subpath_bbox(subpath: Subpath) -> tuple[float, float, float, float]:
+    """Conservative axis-aligned bounding box of a closed subpath (includes Bezier control points)."""
+    x0 = x1 = subpath.start[0]
+    y0 = y1 = subpath.start[1]
+    for seg in subpath.segments:
+        for x, y in seg[1:]:
+            if x < x0:
+                x0 = x
+            elif x > x1:
+                x1 = x
+            if y < y0:
+                y0 = y
+            elif y > y1:
+                y1 = y
+    return x0, y0, x1, y1
+
+
+def _layer_batches(subpaths: list[Subpath], max_anchors: int = MAX_COMPOUND_ANCHORS) -> list[list[Subpath]]:
+    """Group `subpaths` into compound-path batches of at most `max_anchors` anchors each.
+
+    Subpaths whose bounding boxes overlap are united into one connected cluster so every hole subpath stays in the
+    same compound path as its enclosing outer contour (preserving `evenodd` fill parity). A single connected cluster
+    that exceeds `max_anchors` on its own is kept intact.
+    """
+    n = len(subpaths)
+    if n <= 1:
+        return [subpaths]
+    counts = [sp.anchor_count for sp in subpaths]
+    if sum(counts) <= max_anchors:
+        return [subpaths]
+
+    boxes = [_subpath_bbox(sp) for sp in subpaths]
+    parent = list(range(n))
+
+    def find(a: int) -> int:
+        while parent[a] != a:
+            parent[a] = parent[parent[a]]
+            a = parent[a]
+        return a
+
+    # Sweep along whichever axis has the smaller total span to find all overlapping bbox pairs quickly.
+    sum_x = sum(b[2] - b[0] for b in boxes)
+    sum_y = sum(b[3] - b[1] for b in boxes)
+    if sum_x <= sum_y:
+        a0, a1, b0, b1 = 0, 2, 1, 3
+    else:
+        a0, a1, b0, b1 = 1, 3, 0, 2
+    order = sorted(range(n), key=lambda idx: boxes[idx][a0])
+    for pos_i in range(n):
+        i = order[pos_i]
+        bi = boxes[i]
+        i_a1, i_b0, i_b1 = bi[a1], bi[b0], bi[b1]
+        for pos_j in range(pos_i + 1, n):
+            j = order[pos_j]
+            bj = boxes[j]
+            if bj[a0] > i_a1:
+                break
+            if i_b0 <= bj[b1] and bj[b0] <= i_b1:
+                ri, rj = find(i), find(j)
+                if ri != rj:
+                    if ri < rj:
+                        parent[rj] = ri
+                    else:
+                        parent[ri] = rj
+
+    clusters: dict[int, list[int]] = {}
+    for idx in range(n):
+        clusters.setdefault(find(idx), []).append(idx)
+
+    batches: list[list[Subpath]] = []
+    cur: list[Subpath] = []
+    cur_anchors = 0
+    for idxs in clusters.values():
+        c_anchors = sum(counts[k] for k in idxs)
+        if cur and cur_anchors + c_anchors > max_anchors:
+            batches.append(cur)
+            cur = []
+            cur_anchors = 0
+        cur.extend(subpaths[k] for k in idxs)
+        cur_anchors += c_anchors
+    if cur:
+        batches.append(cur)
+    return batches
+
+
+def _layer_ops(layer: ColorLayer, fill_op: str, *, max_anchors: int = MAX_COMPOUND_ANCHORS) -> list[str]:
+    """One colour layer as compound path(s) bounded by `max_anchors`: `r g b rg` once, then m/l/c/h ... fill_op."""
     ops = [_rgb_op(layer.rgb)]
-    for subpath in layer.subpaths:
-        ops.extend(f"{coords} {_PS_OP[kind]}" for kind, coords in _subpath_items(subpath))
-        ops.append("h")
-    ops.append(fill_op)
+    for batch in _layer_batches(layer.subpaths, max_anchors=max_anchors):
+        for subpath in batch:
+            ops.extend(f"{coords} {_PS_OP[kind]}" for kind, coords in _subpath_items(subpath))
+            ops.append("h")
+        ops.append(fill_op)
     return ops
 
 
@@ -325,8 +470,8 @@ def _point(point: tuple[float, float]) -> str:
 # ---------------------------------------------------------------------------
 
 
-def _document(body: list[str], *, width_pt: float, height_pt: float, title: str, language_level: int) -> bytes:
-    lines = [
+def _header_lines(*, width_pt: float, height_pt: float, title: str, language_level: int) -> tuple[str, ...]:
+    return (
         _EPSF_LINE,
         f"%%BoundingBox: 0 0 {math.ceil(round(width_pt, 6))} {math.ceil(round(height_pt, 6))}",
         f"%%HiResBoundingBox: 0 0 {_num(width_pt, 4)} {_num(height_pt, 4)}",
@@ -338,15 +483,15 @@ def _document(body: list[str], *, width_pt: float, height_pt: float, title: str,
         "%%Pages: 1",
         "%%EndComments",
         *_PROLOG,
-        "%%Page: 1 1",
-        "JHSDict begin",
-        "gsave",
+        *_PAGE_START,
+    )
+
+
+def _document(body: list[str], *, width_pt: float, height_pt: float, title: str, language_level: int) -> bytes:
+    lines = [
+        *_header_lines(width_pt=width_pt, height_pt=height_pt, title=title, language_level=language_level),
         *body,
-        "grestore",
-        "end",
-        "showpage",
-        "%%Trailer",
-        "%%EOF",
+        *_PAGE_END,
     ]
     return ("\n".join(lines) + "\n").encode("ascii")
 
@@ -408,19 +553,155 @@ def _own_eps(eps: bytes) -> tuple[float, float, int, list[str]]:
     return width_pt, height_pt, level, lines[page + 3 : -len(_PAGE_END)]
 
 
+def _read_eps_header(fh) -> tuple[float, float, int]:
+    """Validate the DSC header, prolog and page start of an EPS file written by this module.
+
+    Leaves `fh` positioned at the first byte of the page body.
+    """
+    err = "This is not an EPS file written by Jersey HD Studio."
+    header: list[str] = []
+    for _ in range(64):
+        raw = fh.readline(4096)
+        if not raw:
+            raise ValueError(err)
+        if raw.endswith(b"\n"):
+            raw = raw[:-1]
+        try:
+            line = raw.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ValueError(err) from exc
+        if line == _PROLOG[0]:
+            break
+        header.append(line)
+    else:
+        raise ValueError(err)
+    size = next((m.groups() for m in map(_HIRES_BBOX.fullmatch, header) if m), None)
+    level = next((int(m.group(1)) for m in map(_LEVEL.fullmatch, header) if m), None)
+    if not header or header[0] != _EPSF_LINE or size is None or level is None:
+        raise ValueError(err)
+    for expected in (*_PROLOG[1:], *_PAGE_START):
+        raw = fh.readline(4096)
+        if not raw:
+            raise ValueError(err)
+        if raw.endswith(b"\n"):
+            raw = raw[:-1]
+        try:
+            line = raw.decode("ascii")
+        except UnicodeDecodeError as exc:
+            raise ValueError(err) from exc
+        if line != expected:
+            raise ValueError(err)
+    width_pt, height_pt = float(size[0]), float(size[1])
+    _check_page(width_pt, height_pt)
+    return width_pt, height_pt, level
+
+
+def _inspect_eps_file(path: Path) -> tuple[float, float, int, int, int]:
+    """Validate an EPS file written by this module in O(1) memory; return (w, h, level, body_start, body_end)."""
+    not_ours = "This is not an EPS file written by Jersey HD Studio."
+    not_body = "This is not a vector or raster EPS file written by Jersey HD Studio."
+    with path.open("rb") as fh:
+        width_pt, height_pt, level = _read_eps_header(fh)
+        body_start = pos = fh.tell()
+        tail: deque[tuple[int, str]] = deque()
+        all_vector = True
+        raster_ok = True
+        body_idx = 0
+        prev_raster_data: str | None = None
+        while raw := fh.readline():
+            line_pos = pos
+            pos += len(raw)
+            if raw.endswith(b"\n"):
+                raw = raw[:-1]
+            try:
+                line = raw.decode("ascii")
+            except UnicodeDecodeError as exc:
+                raise ValueError(not_ours) from exc
+            tail.append((line_pos, line))
+            if len(tail) > len(_PAGE_END):
+                _, body_line = tail.popleft()
+                if all_vector and _VECTOR_LINE.fullmatch(body_line) is None:
+                    all_vector = False
+                if raster_ok:
+                    if body_idx < len(_RASTER_HEAD):
+                        if _RASTER_HEAD[body_idx].fullmatch(body_line) is None:
+                            raster_ok = False
+                    else:
+                        if prev_raster_data is not None and _ASCII85_LINE.fullmatch(prev_raster_data) is None:
+                            raster_ok = False
+                        prev_raster_data = body_line
+                body_idx += 1
+        if len(tail) != len(_PAGE_END) or tuple(line for _, line in tail) != _PAGE_END:
+            raise ValueError(not_ours)
+        is_raster = (
+            raster_ok
+            and body_idx > len(_RASTER_HEAD)
+            and prev_raster_data is not None
+            and prev_raster_data.endswith("~>")
+            and _ASCII85_LINE.fullmatch(prev_raster_data[:-2]) is not None
+        )
+        if not (all_vector or is_raster):
+            raise ValueError(not_body)
+        return width_pt, height_pt, level, body_start, tail[0][0]
+
+
+def _ascii85_bytes(data: bytes) -> bytes:
+    """Adobe ASCII85 (no '<~' prefix, no 'z' shortcut) wrapped to A85_LINE_WIDTH lines as ASCII bytes.
+
+    Processes data in bounded uint32 chunks (avoiding int64 upcasts and giant Python str lists).
+    No line starts with '%', so DSC readers never mistake data for a comment. Caller appends b'~>'.
+    """
+    if not data:
+        return b""
+    base = np.uint32(85)
+    mv = memoryview(data)
+    parts: list[bytes] = []
+    ended_with_newline = False
+    for offset in range(0, len(data), _A85_CHUNK_BYTES):
+        chunk = mv[offset : offset + _A85_CHUNK_BYTES]
+        pad = -len(chunk) % 4
+        if pad:
+            words = np.frombuffer(bytes(chunk) + b"\0" * pad, dtype=">u4").astype(np.uint32)
+        else:
+            words = np.frombuffer(chunk, dtype=">u4").astype(np.uint32)
+        digits = np.empty((words.size, 5), dtype=np.uint8)
+        for i in range(4, -1, -1):
+            words, digits[:, i] = np.divmod(words, base)
+        digits += 33
+        chars = digits.reshape(-1)
+        if pad:
+            chars = chars[: chars.size - pad]
+        rows = chars.size // A85_LINE_WIDTH
+        if rows:
+            framed = np.empty((rows, A85_LINE_WIDTH + 1), dtype=np.uint8)
+            framed[:, :A85_LINE_WIDTH] = chars[: rows * A85_LINE_WIDTH].reshape(rows, A85_LINE_WIDTH)
+            framed[:, A85_LINE_WIDTH] = 10  # '\n'
+            block = framed.tobytes()
+            if block[0] == 37:  # '%'
+                block = b" " + block
+            if b"\n%" in block:
+                block = block.replace(b"\n%", b"\n %")
+            parts.append(block)
+            ended_with_newline = True
+        rem = chars[rows * A85_LINE_WIDTH :].tobytes()
+        if rem:
+            if rem[0] == 37:  # '%'
+                rem = b" " + rem
+            parts.append(rem)
+            ended_with_newline = False
+    if ended_with_newline and parts:
+        parts[-1] = parts[-1][:-1]
+    return b"".join(parts)
+
+
 def _ascii85_lines(data: bytes) -> list[str]:
     """Adobe ASCII85 (no '<~' prefix, no 'z' shortcut) in short lines; the caller appends '~>'.
 
     No line starts with '%', so DSC readers never mistake data for a comment.
     """
-    pad = -len(data) % 4
-    words = np.frombuffer(data + b"\0" * pad, dtype=">u4").astype(np.int64)
-    digits = np.empty((words.size, 5), dtype=np.uint8)
-    for i in range(4, -1, -1):
-        words, digits[:, i] = np.divmod(words, 85)
-    text = (digits + 33).tobytes()[: digits.size - pad].decode("ascii")
-    lines = [text[i : i + A85_LINE_WIDTH] for i in range(0, len(text), A85_LINE_WIDTH)]
-    return [" " + line if line.startswith("%") else line for line in lines]
+    if not data:
+        return []
+    return _ascii85_bytes(data).decode("ascii").split("\n")
 
 
 def _check_page(width_pt: float, height_pt: float) -> None:

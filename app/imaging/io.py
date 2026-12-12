@@ -42,27 +42,39 @@ def load_upload(data: bytes, *, max_bytes: int, max_pixels: int = 60_000_000) ->
         raise ImageInputError("The file is empty.")
     if len(data) > max_bytes:
         raise ImageInputError(f"The file is too large (maximum {max_bytes / 1_048_576:.0f} MB).")
+    buf = io.BytesIO(data)
     try:
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(buf)
     except Image.DecompressionBombError as exc:
+        buf.close()
         raise ImageInputError(_too_many_pixels(max_pixels)) from exc
     except _DECODE_ERRORS as exc:
+        buf.close()
         if _is_heif(data):
             raise ImageInputError("HEIC/HEIF photos are not supported - please export as JPEG or PNG.") from exc
         raise ImageInputError(f"This file is not a readable image. Please upload a {ACCEPTED_LABEL} file.") from exc
-    if img.format not in ACCEPTED_FORMATS:
-        raise ImageInputError(f"{img.format} files are not supported. Please upload a {ACCEPTED_LABEL} file.")
-    width, height = img.size
-    if width * height > max_pixels:
-        raise ImageInputError(_too_many_pixels(max_pixels))
-    if min(width, height) < MIN_EDGE:
-        raise ImageInputError(f"The image is too small ({width}x{height} px); it must be at least {MIN_EDGE} px on each side.")
+    out: Image.Image | None = None
     try:
-        img.load()  # first frame of GIF/TIFF/MPO
-        ImageOps.exif_transpose(img, in_place=True)
-        return _normalize(img)
-    except _DECODE_ERRORS as exc:
-        raise ImageInputError("The image file is damaged or incomplete.") from exc
+        if img.format not in ACCEPTED_FORMATS:
+            raise ImageInputError(f"{img.format} files are not supported. Please upload a {ACCEPTED_LABEL} file.")
+        width, height = img.size
+        if width * height > max_pixels:
+            raise ImageInputError(_too_many_pixels(max_pixels))
+        if min(width, height) < MIN_EDGE:
+            raise ImageInputError(
+                f"The image is too small ({width}x{height} px); it must be at least {MIN_EDGE} px on each side."
+            )
+        try:
+            img.load()  # first frame of GIF/TIFF/MPO
+            ImageOps.exif_transpose(img, in_place=True)
+            out = _normalize(img)
+            return out
+        except _DECODE_ERRORS as exc:
+            raise ImageInputError("The image file is damaged or incomplete.") from exc
+    finally:
+        if out is not img:
+            img.close()
+        buf.close()
 
 
 def to_png_bytes(img: Image.Image, *, dpi: int | None = None, compress_level: int = 6) -> bytes:
@@ -107,12 +119,20 @@ def image_mime(data: bytes) -> str:
 
 def decode_model_output(data: bytes) -> Image.Image:
     """Decode image bytes returned by a model: RGB, or RGBA when the image has transparency."""
+    buf = io.BytesIO(data)
+    img: Image.Image | None = None
+    out: Image.Image | None = None
     try:
-        img = Image.open(io.BytesIO(data))
+        img = Image.open(buf)
         img.load()
-        return _normalize(img)
+        out = _normalize(img)
+        return out
     except _DECODE_ERRORS as exc:
         raise ValueError("The model returned data that is not a readable image.") from exc
+    finally:
+        if img is not None and out is not img:
+            img.close()
+        buf.close()
 
 
 def make_preview(img: Image.Image, *, long_edge: int = 1024) -> bytes:

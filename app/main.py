@@ -808,14 +808,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def since_of(days: int) -> str:
         return (datetime.now(timezone.utc) - timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S") if days else ""
 
-    def client_jobs(since: str) -> dict[str, list[Job]]:
-        """The jobs made with each client login since `since` (read in a worker thread), newest first."""
-        out: dict[str, list[Job]] = {}
+    def scan_jobs(since: str) -> tuple[dict[str, list[Job]], list[Job]]:
+        """Client jobs (grouped by slug) and demo jobs made since `since` ("" = all), newest first, in one scan."""
+        by_client: dict[str, list[Job]] = {}
+        demo: list[Job] = []
         for job_id in store.list_ids():
             job = store.load(job_id)
-            if job is not None and job.client and (not since or job.created_at >= since):
-                out.setdefault(job.client, []).append(job)
-        return out
+            if job is None or (since and job.created_at < since):
+                continue
+            if job.client:
+                by_client.setdefault(job.client, []).append(job)
+            elif job.demo:
+                demo.append(job)
+        return by_client, demo
+
+    def client_jobs(since: str) -> dict[str, list[Job]]:
+        """The jobs made with each client login since `since` (read in a worker thread), newest first."""
+        return scan_jobs(since)[0]
 
     def studio_or_partner(request: Request) -> None:
         if is_limited(request) and not is_partner(request):
@@ -922,21 +931,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "running": job.status in (JobStatus.QUEUED, JobStatus.RUNNING),
         }
 
-    async def demo_rows(since: str) -> list[dict]:
+    async def demo_rows(since: str, *, prefetched: list[Job] | None = None) -> list[dict]:
         """The demo login's jobs made since `since` ("" = all), as the dashboards' Jobs tab lists them (2026-11-26):
         no client and no tokens (the demo login is never charged)."""
-        def load() -> list[Job]:
-            out = []
-            for job_id in store.list_ids():
-                job = store.load(job_id)
-                if job is not None and job.demo and not job.client and (not since or job.created_at >= since):
-                    out.append(job)
-            return out
+        jobs = prefetched if prefetched is not None else await asyncio.to_thread(lambda: scan_jobs(since)[1])
+        return [{**job_row(job, []), "client": None, "client_name": DEMO_NAME, "demo": True} for job in jobs]
 
-        return [{**job_row(job, []), "client": None, "client_name": DEMO_NAME, "demo": True}
-                for job in await asyncio.to_thread(load)]
-
-    async def client_rows(slug: str, since: str) -> tuple[list[dict], list[dict]]:
+    async def client_rows(
+        slug: str, since: str, *, made_by_client: dict[str, list[Job]] | None = None
+    ) -> tuple[list[dict], list[dict]]:
         """A client's jobs made or charged since `since` ("" = all), newest first, each with the tokens its images cost
         in that time (a failed image costs nothing; one the studio made again, or one made with tokens off, is free;
         charged jobs deleted from History since are listed too), and the client's ledger entries (all time)."""
@@ -947,7 +950,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 charges.setdefault(e.get("job_id"), []).append(e)
 
         def load() -> tuple[list[Job], list[str]]:
-            made = client_jobs(since).get(slug, [])
+            made = (made_by_client if made_by_client is not None else client_jobs(since)).get(slug, [])
             listed = {job.id for job in made}
             older, gone = [], []
             for job_id in charges:  # made before the period, charged in it (e.g. a panel made again)
@@ -1202,14 +1205,15 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if client and client != DEMO_JOBS and client not in names:
             raise HTTPException(404, "No such client.")
         since = since_of(days)
+        by_client, demo_list = await asyncio.to_thread(scan_jobs, since)
         rows: list[dict] = []
         for slug in ([] if client == DEMO_JOBS else [client] if client else list(names)):
-            mine, _ = await client_rows(slug, since)
+            mine, _ = await client_rows(slug, since, made_by_client=by_client)
             for more in token_rows:
                 mine += await asyncio.to_thread(more, slug, since)
             rows += [{**row, "client": slug, "client_name": names[slug]} for row in mine]
         if client in ("", DEMO_JOBS):
-            rows += await demo_rows(since)
+            rows += await demo_rows(since, prefetched=demo_list)
             for more in token_rows:
                 rows += [{**row, "client": None, "client_name": DEMO_NAME, "demo": True}
                          for row in await asyncio.to_thread(more, None, since)]
@@ -1656,18 +1660,18 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         @app.get(api + "/{job_id}/panels-eps.zip")
         async def panels_eps_zip(
             request: Request, job_id: str, preset: Literal["flat", "standard", "detailed", "raster"] = "detailed"
-        ) -> Response:
+        ) -> FileResponse:
             login_scope(request, job_id)
             if not is_valid_job_id(job_id):
                 raise HTTPException(404, "Job not found.")
             try:
-                name, data = await mgr.panel_eps_zip(job_id, preset)
+                name, path = await mgr.panel_eps_zip(job_id, preset)
             except JobError as exc:
                 raise job_error(exc) from exc
-            return Response(
-                data,
-                media_type="application/zip",
-                headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"},
+            # streamed from a temporary file on disk (deleted once sent) so large panel EPS sets stay out of RAM
+            return FileResponse(
+                path, media_type="application/zip", filename=name, headers={"Cache-Control": "no-store"},
+                background=BackgroundTask(path.unlink, missing_ok=True),
             )
 
         @app.get(api + "/{job_id}/panels-png.zip")

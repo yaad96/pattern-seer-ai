@@ -232,7 +232,8 @@ const BN = new Map(Object.entries({
   'Drawing the front and back panels': 'ফ্রন্ট ও ব্যাক প্যানেল বানানো হচ্ছে',
   'Drawing the back panel': 'ব্যাক প্যানেল বানানো হচ্ছে',
   'Drawing the sleeve panel': 'স্লিভ প্যানেল বানানো হচ্ছে',
-  'Making': 'চলছে',
+  'Waiting': 'বানানো হবে',
+  'Making': 'বানানো হচ্ছে',
   'View prompt': 'প্রম্পট দেখুন',
   'Download': 'ডাউনলোড',
   'Download PNG': 'PNG ডাউনলোড',
@@ -1324,6 +1325,20 @@ function translateAttrs(el) {
   }
 }
 
+function translateChild(node, skipText) {
+  if (node.nodeType === Node.TEXT_NODE) {
+    if (skipText) return;
+    const next = tr(node.nodeValue);
+    if (next !== node.nodeValue) node.nodeValue = next;
+    return;
+  }
+  if (node.nodeType !== Node.ELEMENT_NODE) return;
+  if (node.hasAttribute('data-no-translate')) return;
+  translateAttrs(node);
+  if (NO_TEXT.has(node.tagName)) return;
+  for (const child of Array.from(node.childNodes)) translateChild(child, skipText);
+}
+
 function translateTree(node) {
   if (node.nodeType === Node.TEXT_NODE) {
     if (skipped(node.parentElement)) return;
@@ -1335,13 +1350,14 @@ function translateTree(node) {
   if (node.closest('[data-no-translate]')) return; // excluded content keeps its text and its attributes
   translateAttrs(node);
   if (NO_TEXT.has(node.tagName)) return;
-  for (const child of Array.from(node.childNodes)) translateTree(child);
+  const skipText = skipped(node);
+  for (const child of Array.from(node.childNodes)) translateChild(child, skipText);
 }
 
 document.documentElement.lang = 'bn';
 document.title = tr(document.title);
 translateTree(document.body);
-new MutationObserver((mutations) => {
+const observer = new MutationObserver((mutations) => {
   for (const m of mutations) {
     if (m.type === 'childList') m.addedNodes.forEach(translateTree);
     else if (m.type === 'characterData') translateTree(m.target);
@@ -1351,7 +1367,9 @@ new MutationObserver((mutations) => {
       translateAttrs(m.target);
     }
   }
-}).observe(document.documentElement, {
+  observer.takeRecords(); // drop mutations queued by our own text/attribute writes
+});
+observer.observe(document.documentElement, {
   childList: true,
   subtree: true,
   characterData: true,

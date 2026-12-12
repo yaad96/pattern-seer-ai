@@ -7,15 +7,16 @@ from PIL import Image, ImageFilter
 from app.imaging.io import scaled_size
 
 SHARPEN = ImageFilter.UnsharpMask(radius=1.2, percent=50, threshold=2)
-# Opaque (RGB) images are enlarged and sharpened in horizontal strips of this many output rows, each with
-# STRIP_MARGIN rows of context above and below for the sharpen filter. The result looks the same as doing the
-# whole image at once (Pillow rounds a region resize slightly differently: about 5% of the pixels differ, almost all
-# by 1 of 255), but only the finished image is held in full: a 76 MP print PNG took about 0.9 GB the other way, more
-# than a 1 GB server has (2026-11-05; measured 922 -> 444 MB peak for the whole process).
+# RGB and RGBA images are enlarged and sharpened in horizontal strips of this many output rows, each with
+# STRIP_MARGIN rows of context above and below for the sharpen and edge-guard filters. The result looks the same as
+# doing the whole image at once (Pillow rounds a region resize slightly differently: about 5% of the pixels differ,
+# almost all by 1 of 255), but only the finished image is held in full: a 76 MP print PNG took about 0.9 GB the other
+# way, more than a 1 GB server has (2026-11-05; measured 922 -> 444 MB peak for the whole process).
 STRIP_ROWS = 512
 STRIP_MARGIN = 16
 ASPECT_TOLERANCE = 0.01  # larger ratio differences are centre-cropped, not stretched
 EDGE_GUARD_RADIUS = 3  # px around transparency left unsharpened (transparent pixels have no meaningful colour)
+_OPAQUE_LUT = [0] * 255 + [255]
 
 
 def upscale_to_long_edge(img: Image.Image, long_edge: int) -> Image.Image:
@@ -44,14 +45,7 @@ def upscale_to_size(img: Image.Image, size: tuple[int, int]) -> Image.Image:
         img = img.convert("RGBA" if "A" in img.getbands() or "transparency" in img.info else "RGB")
     if img.mode == "RGB":
         return _resize_sharpen_strips(img, size)
-    big = img.resize(size, Image.Resampling.LANCZOS)  # RGBA is resized premultiplied
-    alpha = big.getchannel("A")
-    rgb = big.convert("RGB")
-    # Only sharpen where the whole neighbourhood is opaque, otherwise edges against transparency get a halo.
-    opaque = alpha.filter(ImageFilter.BoxBlur(EDGE_GUARD_RADIUS)).point(lambda v: 255 if v == 255 else 0)
-    result = Image.composite(rgb.filter(SHARPEN), rgb, opaque)
-    result.putalpha(alpha)
-    return result
+    return _resize_sharpen_strips_rgba(img, size)
 
 
 def _resize_sharpen_strips(img: Image.Image, size: tuple[int, int]) -> Image.Image:
@@ -65,4 +59,23 @@ def _resize_sharpen_strips(img: Image.Image, size: tuple[int, int]) -> Image.Ima
         y0, y1 = max(0, top - STRIP_MARGIN), min(height, bottom + STRIP_MARGIN)
         strip = img.resize((width, y1 - y0), Image.Resampling.LANCZOS, box=(0, y0 * scale, img.width, y1 * scale))
         out.paste(strip.filter(SHARPEN).crop((0, top - y0, width, bottom - y0)), (0, top))
+    return out
+
+
+def _resize_sharpen_strips_rgba(img: Image.Image, size: tuple[int, int]) -> Image.Image:
+    """RGBA strip upscaling: premultiplied Lanczos, then SHARPEN only where the neighbourhood is opaque."""
+    width, height = size
+    scale = img.height / height
+    out = Image.new("RGBA", size)
+    for top in range(0, height, STRIP_ROWS):
+        bottom = min(height, top + STRIP_ROWS)
+        y0, y1 = max(0, top - STRIP_MARGIN), min(height, bottom + STRIP_MARGIN)
+        strip = img.resize((width, y1 - y0), Image.Resampling.LANCZOS, box=(0, y0 * scale, img.width, y1 * scale))
+        alpha = strip.getchannel("A")
+        rgb = strip.convert("RGB")
+        # Only sharpen where the whole neighbourhood is opaque, otherwise edges against transparency get a halo.
+        opaque = alpha.filter(ImageFilter.BoxBlur(EDGE_GUARD_RADIUS)).point(_OPAQUE_LUT)
+        result = Image.composite(rgb.filter(SHARPEN), rgb, opaque)
+        result.putalpha(alpha)
+        out.paste(result.crop((0, top - y0, width, bottom - y0)), (0, top))
     return out

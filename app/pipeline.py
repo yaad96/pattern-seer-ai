@@ -31,7 +31,14 @@ from pydantic import ValidationError
 from app import pricing, sync, usage
 from app.config import Settings
 from app.imaging import io as imgio
-from app.imaging.eps import combine_eps, eps_size, is_current_eps, physical_size_pt, raster_eps, vector_to_eps
+from app.imaging.eps import (
+    combine_eps_files,
+    eps_file_size,
+    is_current_eps,
+    physical_size_pt,
+    raster_eps,
+    vector_to_eps,
+)
 from app.imaging.palette import dominant_colors
 from app.imaging.upscale import upscale_to_long_edge, upscale_to_size
 from app.imaging.vector_out import vector_to_pdf, vector_to_svg
@@ -358,12 +365,17 @@ class JobManager:
     def _remember(self, job: Job) -> None:
         self._cache[job.id] = job
         self._cache.move_to_end(job.id)
-        while len(self._cache) > JOB_CACHE_SIZE:
-            oldest = next(iter(self._cache))
-            if oldest in self._running:
-                self._cache.move_to_end(oldest)
-                break
-            self._cache.pop(oldest)
+        excess = len(self._cache) - JOB_CACHE_SIZE
+        if excess <= 0:
+            return
+        evict: list[str] = []
+        for candidate in self._cache:
+            if candidate not in self._running:
+                evict.append(candidate)
+                if len(evict) >= excess:
+                    break
+        for candidate in evict:
+            self._cache.pop(candidate, None)
 
     def _discard_unsaved(self, job: Job) -> None:
         """A new job that failed before its record was saved (e.g. a picture that couldn't be prepared): its folder,
@@ -416,6 +428,9 @@ class JobManager:
         if job_id in self._running:
             raise JobError("This job is still running.", 409)
         job = self._cache.pop(job_id, None)
+        self._opened.pop(job_id, None)
+        for key in [k for k in self._vector_locks if k[0] == job_id]:
+            self._vector_locks.pop(key, None)
         try:
             if job is None:
                 job = self.store.load(job_id)
@@ -1785,10 +1800,10 @@ class JobManager:
             return False
         return self.store.file_path(job_id, filename) is not None
 
-    async def panel_eps_zip(self, job_id: str, preset: str) -> tuple[str, bytes]:
-        """(download name, ZIP bytes): the EPS of every panel of a panel job at one preset (a vector preset, or
-        raster), plus one EPS with the front, back and sleeve together (combined_layout). Panels without that export
-        get it first, exactly as the per-panel export button would make it."""
+    async def panel_eps_zip(self, job_id: str, preset: str) -> tuple[str, Path]:
+        """(download name, a temporary ZIP file the caller deletes once sent): the EPS of every panel of a panel job
+        at one preset (a vector preset, or raster), plus one EPS with the front, back and sleeve together
+        (combined_layout). Panels without that export get it first, exactly as the per-panel export button makes it."""
         job = self.get(job_id)
         if job is None:
             raise JobError("Job not found.", 404)
@@ -1802,35 +1817,50 @@ class JobManager:
         names = {v.panel: asset.eps for v, asset in zip(panels, assets)}
         # jobs from 2026-11-01 (left and right sleeve, collar) have no single sleeve panel, so no combined EPS
         combined = [names[p] for p in COMBINED_PANELS] if all(p in names for p in COMBINED_PANELS) else None
-        data = await asyncio.to_thread(self._zip_files, job_id, list(names.values()), combined, preset)
-        return f"jersey-{job_id}-panels-eps-{preset}.zip", data
+        async with self._cpu_sem:
+            zipped = await asyncio.to_thread(self._zip_files, job_id, list(names.values()), combined, preset)
+        return f"jersey-{job_id}-panels-eps-{preset}.zip", zipped
 
-    def _zip_files(self, job_id: str, names: list[str], combined: list[str] | None, preset: str) -> bytes:
-        """The panel EPS files under their download names and, when `combined` lists the front, back and sleeve
-        files, those three on one page."""
-        files: dict[str, bytes] = {}
+    def _zip_files(self, job_id: str, names: list[str], combined: list[str] | None, preset: str) -> Path:
+        """Stream the panel EPS files under their download names into a temporary ZIP on disk and, when `combined`
+        lists the front, back and sleeve files, stream those three onto one combined EPS page."""
+        paths: dict[str, Path] = {}
         for name in names:
-            data = self.store.read_file(job_id, name)
-            if data is None:
+            path = self.store.file_path(job_id, name)
+            if path is None:
                 raise JobError("A panel's EPS file is missing on disk.", 404)
-            files[name] = data
-        buf = io.BytesIO()
-        with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
-            for name, data in files.items():
-                zf.writestr(f"jersey-{job_id}-{name}", data)  # same names as the single EPS downloads
-            if combined:
-                parts = [files[name] for name in combined]
-                try:
-                    width, height, corners = combined_layout([eps_size(eps) for eps in parts])
-                    sheet = combine_eps(
-                        [(eps, x, y) for eps, (x, y) in zip(parts, corners)], width_pt=width, height_pt=height,
-                        title=f"jersey-{job_id}-combined-panels",
-                    )
-                except ValueError as exc:
-                    log.exception("job %s: combining %s into one EPS failed", job_id, combined)
-                    raise JobError(f"Could not put the panels together in one EPS: {exc}", 500) from exc
-                zf.writestr(f"jersey-{job_id}-combined_panels_{preset}.eps", sheet)
-        return buf.getvalue()
+            paths[name] = path
+        fd, tmp_zip = tempfile.mkstemp(prefix="jhs-panels-eps-", suffix=".zip")
+        combined_tmp: Path | None = None
+        try:
+            with os.fdopen(fd, "wb") as fh, zipfile.ZipFile(fh, "w", zipfile.ZIP_DEFLATED) as zf:
+                for name, path in paths.items():
+                    zf.write(path, f"jersey-{job_id}-{name}")  # same names as the single EPS downloads
+                if combined:
+                    part_paths = [paths[name] for name in combined]
+                    cfd, cpath = tempfile.mkstemp(prefix="jhs-combined-", suffix=".eps")
+                    os.close(cfd)
+                    combined_tmp = Path(cpath)
+                    try:
+                        width, height, corners = combined_layout([eps_file_size(p) for p in part_paths])
+                        combine_eps_files(
+                            [(p, x, y) for p, (x, y) in zip(part_paths, corners)],
+                            combined_tmp,
+                            width_pt=width,
+                            height_pt=height,
+                            title=f"jersey-{job_id}-combined-panels",
+                        )
+                    except ValueError as exc:
+                        log.exception("job %s: combining %s into one EPS failed", job_id, combined)
+                        raise JobError(f"Could not put the panels together in one EPS: {exc}", 500) from exc
+                    zf.write(combined_tmp, f"jersey-{job_id}-combined_panels_{preset}.eps")
+        except BaseException:
+            Path(tmp_zip).unlink(missing_ok=True)
+            raise
+        finally:
+            if combined_tmp is not None:
+                combined_tmp.unlink(missing_ok=True)
+        return Path(tmp_zip)
 
     async def panel_png_zip(self, job_id: str, size: str) -> tuple[str, Path]:
         """(download name, a temporary ZIP file the caller deletes once sent): the PNG of every panel of a panel job,

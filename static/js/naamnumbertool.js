@@ -35,6 +35,8 @@ const ACTIVE = ['queued', 'running'];
 const PLAN_DELAY_MS = 450;
 const LIST_NOTES = 12; // what the readings of the lists said about them: as many as a plan takes (the server's limit)
 const POLL_MS = 1500;
+const POLL_MAX_BACKOFF_MS = 30000;
+const POLL_MAX_ERRORS = 8;
 
 let sheet = null;
 
@@ -385,6 +387,8 @@ export async function initNaam(root, { page, keyPrefix }) {
     seq: 0,
     timer: 0,
     pollTimer: 0,
+    ordersSeq: 0,
+    pollErrors: 0,
   };
 
   function remember() {
@@ -1946,13 +1950,28 @@ export async function initNaam(root, { page, keyPrefix }) {
 
   const making = new Set(); // the orders seen being made here: each says so once when it ends
 
-  async function loadOrders() {
+  async function loadOrders(retrying = false) {
+    const mySeq = ++state.ordersSeq;
+    if (!retrying) state.pollErrors = 0;
     clearTimeout(state.pollTimer);
+    state.pollTimer = 0;
+    let list;
     try {
-      state.orders = await api.naamOrders(page);
+      list = await api.naamOrders(page);
     } catch (_) {
-      return; // shown as it was; the next change of an order reads it again
+      if (mySeq !== state.ordersSeq) return;
+      if (state.orders.some((item) => ACTIVE.includes(item.status)) || making.size) {
+        if (state.pollErrors < POLL_MAX_ERRORS) {
+          state.pollErrors += 1;
+          const delay = Math.min(POLL_MS * (2 ** state.pollErrors), POLL_MAX_BACKOFF_MS);
+          state.pollTimer = setTimeout(() => loadOrders(true), delay);
+        }
+      }
+      return; // shown as it was; bounded retry while orders are active
     }
+    if (mySeq !== state.ordersSeq) return;
+    state.pollErrors = 0;
+    state.orders = list;
     for (const item of state.orders) {
       if (ACTIVE.includes(item.status)) making.add(item.id);
       else if (making.delete(item.id)) {
@@ -1961,7 +1980,7 @@ export async function initNaam(root, { page, keyPrefix }) {
       }
     }
     replace(ordersEl, state.orders.length ? state.orders.map(orderRow) : h('p', { class: 'hint' }, 'No order yet. The print files you make are kept here.'));
-    if (state.orders.some((item) => ACTIVE.includes(item.status))) state.pollTimer = setTimeout(loadOrders, POLL_MS);
+    if (state.orders.some((item) => ACTIVE.includes(item.status))) state.pollTimer = setTimeout(() => loadOrders(false), POLL_MS);
   }
 
   /** Put an earlier order back into the form: its list, its settings and its design. */
@@ -2005,7 +2024,8 @@ export async function initNaam(root, { page, keyPrefix }) {
     })) return;
     setBusy(makeBtn, true, 'Making the print file…');
     try {
-      await api.naamOrder({ page, design: ref, rows: state.rows, skip: skipped(), spec: state.spec });
+      const created = await api.naamOrder({ page, design: ref, rows: state.rows, skip: skipped(), spec: state.spec });
+      if (created && created.id && (!created.status || ACTIVE.includes(created.status))) making.add(created.id);
       toast('The print file is being made. It appears under Orders.', { kind: 'success' });
       await loadOrders();
       ordersEl.scrollIntoView({ block: 'nearest', behavior: 'smooth' });

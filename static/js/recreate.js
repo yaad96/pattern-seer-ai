@@ -756,6 +756,7 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
   const generateBtn = h('button', { type: 'button', class: 'btn btn-primary btn-lg', onClick: generate }, icon('sparkles'), generateLabel);
   const readyHint = h('p', { class: 'hint', 'aria-live': 'polite' });
   const tokenHint = client ? h('p', { class: 'hint token-need', hidden: true }) : null;
+  let showShortage = false;
 
   /** A client page: the job's items as the server prices them (the back from its own picture, or from the front). */
   function jobItems() {
@@ -768,8 +769,6 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
   function missingInput() {
     if (mode.value === 'panels' && !chosen().length) return 'Choose at least one panel.';
     if (customer) {
-      const short = client ? shortage(jobItems()) : ''; // a client page: the purse must cover the job, said first
-      if (short) return short;
       const empty = customerSlots().find(([, s]) => !s.state.file);
       return empty ? { front: 'Add the front picture.', back: 'Add the back picture.', sleeve: 'Add the sleeve picture.' }[empty[0]] : '';
     }
@@ -780,13 +779,18 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
     return '';
   }
 
-  function syncReady() {
+  function syncReady({ keepShortage = false } = {}) {
+    if (!keepShortage) showShortage = false;
     const missing = missingInput();
+    const short = client ? shortage(jobItems()) : '';
+    if (!short) showShortage = false;
     if (!busy) generateBtn.disabled = Boolean(missing);
-    readyHint.textContent = missing;
-    readyHint.hidden = !missing;
-    if (tokenHint) { // "This needs N tokens · You have M", unless the shortage itself is the hint
-      const hint = chosen().length && !shortage(jobItems()) ? needHint(jobItems()) : null;
+    const showBad = !missing && showShortage && Boolean(short);
+    readyHint.textContent = missing || (showBad ? short : '');
+    readyHint.className = 'hint' + (showBad ? ' token-need is-short' : '');
+    readyHint.hidden = !(missing || showBad);
+    if (tokenHint) { // "This needs N tokens · You have M", unless the shortage itself is shown
+      const hint = chosen().length && !showBad ? needHint(jobItems()) : null;
       replace(tokenHint, hint);
       tokenHint.hidden = !hint;
     }
@@ -819,6 +823,13 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
       const empty = customer ? customerSlots().find(([, s]) => !s.state.file) : null;
       if (empty) empty[1].focus();
       else if (!customer) (front.state.file ? back : front).focus();
+      return;
+    }
+    const short = client ? shortage(jobItems()) : '';
+    if (short) {
+      showShortage = true;
+      syncReady({ keepShortage: true });
+      toast(short, { kind: 'warning' });
       return;
     }
     const options = currentOptions();

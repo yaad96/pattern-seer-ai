@@ -8,7 +8,7 @@ import json
 import re
 import secrets
 import time
-from collections import defaultdict, deque
+from collections import deque
 from dataclasses import dataclass, field
 from http.cookies import CookieError, SimpleCookie
 from urllib.parse import quote
@@ -327,22 +327,46 @@ class RateLimiter:
     """Sliding one-hour window of request timestamps per client key (in memory)."""
 
     WINDOW_S = 3600.0
+    PRUNE_EVERY_S = 60.0
 
     def __init__(self, per_hour: int) -> None:
         self.per_hour = per_hour
-        self._hits: dict[str, deque[float]] = defaultdict(deque)
+        self._hits: dict[str, deque[float]] = {}
+        self._last_prune: float | None = None
+
+    def _prune_key(self, key: str, now: float) -> deque[float] | None:
+        hits = self._hits.get(key)
+        if hits is None:
+            return None
+        while hits and now - hits[0] >= self.WINDOW_S:
+            hits.popleft()
+        if not hits:
+            del self._hits[key]
+            return None
+        return hits
+
+    def _prune_all(self, now: float) -> None:
+        for k in list(self._hits):
+            self._prune_key(k, now)
+        self._last_prune = now
 
     def check(self, key: str, cost: int = 1) -> float | None:
         """Record `cost` hits for `key`. Returns None if allowed, else seconds until a slot frees up."""
         if self.per_hour <= 0:
             return None
         now = time.monotonic()
-        hits = self._hits[key]
-        while hits and now - hits[0] >= self.WINDOW_S:
-            hits.popleft()
-        if len(hits) + cost > self.per_hour:
+        if self._last_prune is None:
+            self._last_prune = now
+        elif now - self._last_prune >= self.PRUNE_EVERY_S:
+            self._prune_all(now)
+        hits = self._prune_key(key, now)
+        if (len(hits) if hits else 0) + cost > self.per_hour:
             return max(1.0, self.WINDOW_S - (now - hits[0])) if hits else self.WINDOW_S
-        hits.extend([now] * cost)
+        if cost > 0:
+            if hits is None:
+                hits = deque()
+                self._hits[key] = hits
+            hits.extend([now] * cost)
         return None
 
 

@@ -83,3 +83,49 @@ def test_resolve_rejects_unknown_model_and_too_many_images(tmp_path):
         m._resolve(None, "nope", "auto", 1.0, "1K", "white", image_count=0)
     with pytest.raises(JobError):
         m._resolve(None, None, "auto", 1.0, "1K", "white", image_count=3)
+
+
+def test_delete_cleans_vector_locks_and_opened(tmp_path):
+    import asyncio
+    from app.schemas import Job, JobKind, JobStatus
+    from app.storage import new_job_id, utcnow_iso
+
+    m = manager(tmp_path)
+    now = utcnow_iso()
+    job_a = Job(id=new_job_id(), kind=JobKind.RECREATE, status=JobStatus.SUCCEEDED, created_at=now, updated_at=now, options={})
+    job_b = Job(id=new_job_id(), kind=JobKind.RECREATE, status=JobStatus.SUCCEEDED, created_at=now, updated_at=now, options={})
+    m.store.save(job_a)
+    m.store.save(job_b)
+    assert m.get(job_a.id) is not None
+    assert m.get(job_b.id) is not None
+    m._vector_locks[(job_a.id, 1, "detailed")] = asyncio.Lock()
+    m._vector_locks[(job_a.id, 1, "print-png")] = asyncio.Lock()
+    m._vector_locks[(job_b.id, 1, "detailed")] = asyncio.Lock()
+
+    assert m.delete(job_a.id) is True
+    assert job_a.id not in m._opened
+    assert all(k[0] != job_a.id for k in m._vector_locks)
+    assert job_b.id in m._opened
+    assert (job_b.id, 1, "detailed") in m._vector_locks
+
+
+def test_remember_evicts_finished_jobs_behind_running(tmp_path, monkeypatch):
+    import app.pipeline as pipeline_mod
+    from app.schemas import Job, JobKind, JobStatus
+    from app.storage import utcnow_iso
+
+    monkeypatch.setattr(pipeline_mod, "JOB_CACHE_SIZE", 2)
+    m = manager(tmp_path)
+    now = utcnow_iso()
+    running = Job(id="20261212-000001-000001", kind=JobKind.RECREATE, status=JobStatus.RUNNING, created_at=now, updated_at=now, options={})
+    done_1 = Job(id="20261212-000002-000002", kind=JobKind.RECREATE, status=JobStatus.SUCCEEDED, created_at=now, updated_at=now, options={})
+    done_2 = Job(id="20261212-000003-000003", kind=JobKind.RECREATE, status=JobStatus.SUCCEEDED, created_at=now, updated_at=now, options={})
+
+    m._running.add(running.id)
+    m._remember(running)
+    m._remember(done_1)
+    m._remember(done_2)
+    assert running.id in m._cache
+    assert done_1.id not in m._cache
+    assert done_2.id in m._cache
+    assert len(m._cache) == 2

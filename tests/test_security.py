@@ -56,6 +56,25 @@ def test_rate_limiter_window():
     assert RateLimiter(per_hour=0).check("a") is None  # disabled
 
 
+def test_rate_limiter_prunes_empty_buckets(monkeypatch):
+    import app.security as sec
+
+    clock = [1000.0]
+    monkeypatch.setattr(sec.time, "monotonic", lambda: clock[0])
+    limiter = RateLimiter(per_hour=2)
+    assert limiter.check("scanner-1") is None
+    assert limiter.check("scanner-2") is None
+    # Rejected call for a fresh key with cost > per_hour leaves no empty bucket behind.
+    assert limiter.check("oversized", cost=5) == RateLimiter.WINDOW_S
+    assert "oversized" not in limiter._hits
+    # Advance past the 1-hour window: next check prunes expired IP buckets cleanly.
+    clock[0] += RateLimiter.WINDOW_S + 1.0
+    assert limiter.check("legit") is None
+    assert "scanner-1" not in limiter._hits
+    assert "scanner-2" not in limiter._hits
+    assert list(limiter._hits.keys()) == ["legit"]
+
+
 def test_client_key_respects_proxy_setting():
     headers = {"x-forwarded-for": "203.0.113.9, 10.0.0.1"}
     assert client_key(("10.0.0.1", 1234), headers, trust_proxy=False) == "10.0.0.1"

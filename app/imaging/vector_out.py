@@ -16,8 +16,17 @@ import zlib
 from collections.abc import Iterable
 from xml.sax.saxutils import escape
 
-from app.imaging.eps import MAX_TITLE, _check_art, _check_page, _flip_scale, _layer_ops, _num, _subpath_items
-from app.imaging.layers import ColorLayer, VectorArt
+from app.imaging.eps import (
+    MAX_TITLE,
+    _check_art,
+    _check_page,
+    _flip_scale,
+    _layer_batches,
+    _layer_ops,
+    _num,
+    _subpath_items,
+)
+from app.imaging.layers import ColorLayer, Subpath, VectorArt
 
 CREATOR = "Jersey HD Studio"
 PRODUCER = "Jersey HD Studio vector PDF writer"
@@ -30,7 +39,7 @@ _CATALOG, _PAGES, _PAGE, _CONTENTS, _INFO, _FIRST_OCG = 1, 2, 3, 4, 5, 6
 
 
 def vector_to_svg(art: VectorArt, *, title: str = "jersey-design") -> str:
-    """SVG in traced pixels: one `<g>` layer per colour in paint order, each holding one compound `<path>`."""
+    """SVG in traced pixels: one `<g>` layer per colour in paint order, holding compound `<path>` batch(es)."""
     _check_art(art)
     width, height = _num(art.width, 2), _num(art.height, 2)
     lines = [
@@ -40,18 +49,19 @@ def vector_to_svg(art: VectorArt, *, title: str = "jersey-design") -> str:
         f"<title>{_xml_text(_clean_title(title))}</title>",
     ]
     for index, layer in enumerate(art.layers, start=1):
-        lines += [
+        lines.append(
             f'<g id="L{index:02d}_{layer.hex[1:]}" inkscape:groupmode="layer" '
-            f'inkscape:label="{_xml_text(_layer_name(index, layer))}">',
-            f'<path fill="{layer.hex}" fill-rule="{art.fill_rule}" d="{_svg_path_data(layer)}"/>',
-            "</g>",
-        ]
+            f'inkscape:label="{_xml_text(_layer_name(index, layer))}">'
+        )
+        for batch in _layer_batches(layer.subpaths):
+            lines.append(f'<path fill="{layer.hex}" fill-rule="{art.fill_rule}" d="{_svg_path_data(batch)}"/>')
+        lines.append("</g>")
     lines.append("</svg>")
     return "\n".join(lines) + "\n"
 
 
 def vector_to_pdf(art: VectorArt, *, width_pt: float, height_pt: float, title: str = "jersey-design") -> bytes:
-    """Vector PDF 1.5, one page: each colour layer is one compound path inside its own optional content group."""
+    """Vector PDF 1.5, one page: each colour layer is compound path(s) inside its own optional content group."""
     _check_page(width_pt, height_pt)
     _check_art(art)
     sx, sy, ty = _flip_scale(width_pt, height_pt, art.width, art.height)
@@ -89,10 +99,10 @@ def vector_to_pdf(art: VectorArt, *, width_pt: float, height_pt: float, title: s
     return _pdf_file([o if isinstance(o, bytes) else o.encode("ascii") for o in objects], file_id)
 
 
-def _svg_path_data(layer: ColorLayer) -> str:
-    """Absolute M/L/C/Z commands for every subpath of the layer, wrapped into short lines."""
+def _svg_path_data(subpaths: Iterable[Subpath]) -> str:
+    """Absolute M/L/C/Z commands for every subpath in a batch, wrapped into short lines."""
     tokens: list[str] = []
-    for subpath in layer.subpaths:
+    for subpath in subpaths:
         tokens.extend(f"{kind}{coords}" for kind, coords in _subpath_items(subpath))
         tokens.append("Z")
     return _wrap(tokens)
