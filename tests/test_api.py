@@ -337,3 +337,114 @@ def test_plugin_update_routes(tmp_path):
     with TestClient(create_app(settings)) as part:
         part.post("/login", data={"username": "partner", "password": "part", "next": "/partner-dashboard"}, follow_redirects=False)
         assert part.get("/api/plugin/latest").status_code == 403
+
+
+def test_naam_sheet_rows_and_custom_row_id(tmp_path):
+    import json
+    from app import sheets
+
+    cols = set(sheets.COLUMNS)
+    web_order = {
+        "id": "20261212-100000-aaaaaa",
+        "scope": "client-acme",
+        "created_at": "2026-12-12T10:00:00+00:00",
+        "status": "done",
+        "title": "Demo FC",
+        "design": {"job_id": "20261212-090000-bbbbbb", "panels": ["front", "back"]},
+        "spec": {
+            "pieces": ["front", "back"],
+            "front_number": True,
+            "pdf": True,
+            "eps": False,
+            "dpi": 150,
+            "pattern_set": "jersey",
+            "layout": {"mode": "face", "sheet_width": 64},
+        },
+        "summary": {"players": 12, "by_size": [{"size": "M", "count": 6}, {"size": "L", "count": 6}], "pages": 3},
+        "pdf_file": "naam-nambar-pdf.zip",
+        "eps_file": None,
+        "problems": [{"level": "warning", "text": "Long name on player 2"}],
+        "error": None,
+    }
+    web_row = sheets.naam_order_row(web_order, customer="Acme Sports")
+    assert set(web_row) <= cols
+    assert web_row["Event"] == "Naam-Nambar order done"
+    assert web_row["Login"] == "Client (acme)"
+    assert web_row["Customer"] == "Acme Sports"
+    assert web_row["Client ID"] == "acme"
+    assert web_row["Type"] == "Naam-Nambar Tool"
+    assert web_row["Status"] == "Done"
+    assert web_row["Tokens charged"] == 0 and web_row["Real cost (USD)"] == 0 and web_row["API calls"] == 0
+    assert web_row["Resolution"] == "150 DPI"
+    assert web_row["Output files"] == "naam-nambar-pdf.zip"
+    assert web_row["Warnings"] == "Long name on player 2"
+
+    ill_failed = {
+        "id": "20261212-100500-cccccc",
+        "scope": "demo",
+        "created_at": "2026-12-12T10:05:00+00:00",
+        "status": "failed",
+        "made_in": "illustrator",
+        "title": "City FC",
+        "design": {"job_id": "", "panels": ["back", "front"]},
+        "spec": {"pieces": ["front", "back"], "layout": {"mode": "face", "sheet_width": 64}, "pattern_set": "jersey"},
+        "summary": {"players": 1},
+        "formats": ["AI"],
+        "files": 1,
+        "problems": [],
+        "error": "Illustrator could not save",
+    }
+    ill_row = sheets.naam_order_row(ill_failed)
+    assert set(ill_row) <= cols
+    assert ill_row["Event"] == "Naam-Nambar Illustrator failed"
+    assert ill_row["Login"] == "Demo" and ill_row["Client ID"] == ""
+    assert ill_row["Type"] == "Naam-Nambar Tool (Illustrator)"
+    assert ill_row["Resolution"] == "Vector (Illustrator)"
+    assert ill_row["Status"] == "Failed" and ill_row["Errors"] == "Illustrator could not save"
+    assert ill_row["Tokens charged"] == "" and ill_row["Took (s)"] == ""
+
+    read_ok = {
+        "id": "20261212-101000-dddddd",
+        "at": "2026-12-12T10:10:00+00:00",
+        "finished_at": "2026-12-12T10:10:02+00:00",
+        "scope": "client-acme",
+        "model": "gpt-6-luna",
+        "ok": True,
+        "seconds": 2.34,
+        "lines": 5,
+        "players": 4,
+        "cost_usd": 0.00048,
+    }
+    read_ok_row = sheets.naam_reading_row(read_ok, customer="Acme Sports", notes=["Note 1"])
+    assert set(read_ok_row) <= cols
+    assert read_ok_row["Event"] == "Naam-Nambar list read"
+    assert read_ok_row["Status"] == "Done" and read_ok_row["Took (s)"] == 2.3
+    assert read_ok_row["Real cost (USD)"] == 0.00048 and read_ok_row["AI designer cost (USD)"] == 0.00048
+    assert read_ok_row["API calls"] == 1 and read_ok_row["Calls of unknown cost"] == 0
+    assert read_ok_row["What was asked"] == "4 players from 5 lines"
+    assert read_ok_row["Warnings"] == "Note 1"
+    assert not ({"Client's message", "Design brief"} & set(read_ok_row))
+
+    read_bad = {
+        "id": "20261212-101100-eeeeee",
+        "at": "2026-12-12T10:11:00+00:00",
+        "finished_at": "2026-12-12T10:11:01+00:00",
+        "scope": "studio",
+        "model": "gpt-6-luna",
+        "ok": False,
+        "seconds": 1.0,
+        "lines": 1,
+        "players": 0,
+        "cost_usd": None,
+        "error": "Model refused",
+    }
+    read_bad_row = sheets.naam_reading_row(read_bad)
+    assert set(read_bad_row) <= cols
+    assert read_bad_row["Event"] == "Naam-Nambar list failed" and read_bad_row["Login"] == "Head admin"
+    assert read_bad_row["Real cost (USD)"] == "" and read_bad_row["Calls of unknown cost"] == 1
+    assert read_bad_row["Errors"] == "Model refused"
+
+    slog = sheets.SheetLog(tmp_path, "", "", "mac")
+    slog.enqueue(web_row, row_id=f"mac-naam-order-{web_order['id']}")
+    stored = json.loads((tmp_path / sheets.OUTBOX).read_text(encoding="utf-8").splitlines()[0])
+    assert stored["Row ID"] == f"mac-naam-order-{web_order['id']}" and stored["Machine"] == "mac"

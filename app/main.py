@@ -1720,7 +1720,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             on_start.append(add_naam_routes(app, settings=settings, manager=manager, store=store, clients=clients,
                                             is_demo=is_demo, is_partner=is_partner, client_login=client_login,
                                             cpu=manager._cpu_sem, report_jobs=report_jobs,
-                                            token_rows=token_rows))
+                                            token_rows=token_rows, sheet=sheet))
             features["naam_nambar"] = True
             log.info("naam-nambar: the Naam-Nambar Tool is on, %s", "on the demo page and on every customer's page"
                      if settings.naam_nambar_clients else "on the demo page only")

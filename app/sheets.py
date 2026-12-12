@@ -84,6 +84,36 @@ def _text(value) -> str:
     return text if len(text) <= CELL_LIMIT else text[:CELL_LIMIT] + " …(cut)"
 
 
+def _scope_info(scope: str) -> tuple[str, str]:
+    """Login label and Client ID for a scope ('client-<slug>', 'demo', or 'studio')."""
+    if scope.startswith("client-"):
+        slug = scope[7:]
+        return f"Client ({slug})", slug
+    if scope == "demo":
+        return "Demo", ""
+    return "Head admin", ""
+
+
+def _took_seconds(start_iso: str | None, end_iso: str | None) -> float | str:
+    """Elapsed seconds between two ISO timestamps, or '' when either cannot be parsed."""
+    if not start_iso or not end_iso:
+        return ""
+    try:
+        start = datetime.fromisoformat(str(start_iso).replace("Z", "+00:00"))
+        end = datetime.fromisoformat(str(end_iso).replace("Z", "+00:00"))
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=timezone.utc)
+        if end.tzinfo is None:
+            end = end.replace(tzinfo=timezone.utc)
+        return round((end - start).total_seconds(), 1)
+    except (TypeError, ValueError):
+        return ""
+
+
+def _plural(count: object, word: str) -> str:
+    return f"{count} {word}" if count == 1 else f"{count} {word}s"
+
+
 def _login(job) -> str:
     if getattr(job, "client", None):
         return f"Client ({job.client})"
@@ -226,6 +256,171 @@ def payment_row(pay: dict, event: str, customer: str = "", *, balance: int | Non
     return row
 
 
+def naam_order_row(order: dict, *, event: str | None = None, customer: str = "", at: str | None = None) -> dict:
+    """A Naam-Nambar Tool order's row (website print file or Illustrator plug-in job), for the sheet log."""
+    scope = str(order.get("scope") or "")
+    login, client_id = _scope_info(scope)
+    status = str(order.get("status") or "")
+    made_in = order.get("made_in") or ""
+    is_illustrator = made_in == "illustrator"
+    spec = order.get("spec") if isinstance(order.get("spec"), dict) else {}
+    summary = order.get("summary") if isinstance(order.get("summary"), dict) else {}
+    design = order.get("design") if isinstance(order.get("design"), dict) else {}
+    layout = spec.get("layout") if isinstance(spec.get("layout"), dict) else {}
+
+    if event is None:
+        if is_illustrator:
+            event = "Naam-Nambar Illustrator done" if status == "done" else "Naam-Nambar Illustrator failed"
+        else:
+            event = "Naam-Nambar order done" if status == "done" else "Naam-Nambar order failed"
+
+    now = at if at is not None else utcnow_iso()
+    now_utc, now_bd = _times(now)
+    start_utc, start_bd = _times(order.get("created_at"))
+    took = _took_seconds(order.get("created_at"), now) if (at is None and not is_illustrator) else ""
+
+    players = summary.get("players")
+    if players is None:
+        players = max(0, len(order.get("rows") or []) - len(order.get("skip") or []))
+
+    formats = ([str(f) for f in order.get("formats") or []] if is_illustrator
+               else [name for name, on in (("PDF", spec.get("pdf", True)), ("EPS", spec.get("eps"))) if on])
+
+    asked_parts: list[str] = []
+    by_size = ", ".join(
+        f"{item['size']}: {item['count']}"
+        for item in (summary.get("by_size") or [])
+        if isinstance(item, dict) and item.get("size") is not None and item.get("count") is not None
+    )
+    players_text = _plural(players, "player")
+    asked_parts.append(f"{players_text} ({by_size})" if by_size else players_text)
+
+    pieces = [str(p) for p in (spec.get("pieces") or design.get("panels") or []) if p]
+    if spec.get("front_number"):
+        pieces.append("front number")
+    if pieces:
+        asked_parts.append(", ".join(pieces))
+    if formats:
+        asked_parts.append(", ".join(formats))
+
+    mode = str(layout.get("mode") or "")
+    width = layout.get("sheet_width") if mode == "face" else layout.get("roll")
+    pages = order.get("files") if is_illustrator else summary.get("pages")
+    layout_bits: list[str] = []
+    if mode:
+        layout_bits.append(f"{mode} ({width} in)" if width else mode)
+    elif width:
+        layout_bits.append(f"{width} in")
+    if pages is not None:
+        unit = "file" if is_illustrator else ("sheet" if mode == "face" else "page")
+        layout_bits.append(_plural(pages, unit))
+    if layout_bits:
+        asked_parts.append(", ".join(layout_bits))
+
+    if spec.get("pattern_set"):
+        asked_parts.append(f"chart: {spec['pattern_set']}")
+
+    if design.get("job_id"):
+        inputs = f"PatternSeer job {design['job_id']}"
+    elif is_illustrator:
+        inputs = "Illustrator document"
+    elif design.get("panels"):
+        inputs = f"Uploaded panels ({', '.join(str(p) for p in design['panels'])})"
+    else:
+        inputs = ""
+
+    if is_illustrator:
+        files = order.get("files")
+        outputs = f"{_plural(files, ' '.join(formats) + ' file' if formats else 'file')} in Illustrator" if files else ""
+    else:
+        outputs = ", ".join(str(f) for f in (order.get("pdf_file"), order.get("eps_file")) if f)
+
+    warnings = _text("\n".join(
+        str(p["text"]) for p in (order.get("problems") or []) if isinstance(p, dict) and p.get("text")
+    ))
+    row_status = "Done" if status == "done" else "Failed" if status == "failed" else STATUS_NAMES.get(status, status)
+    resolution = "Vector (Illustrator)" if is_illustrator else (f"{spec['dpi']} DPI" if spec.get("dpi") else "")
+
+    return {
+        "Event": event,
+        "Time (UTC)": now_utc,
+        "Time (Bangladesh)": now_bd,
+        "Login": login,
+        "Customer": customer,
+        "Client ID": client_id,
+        "Job ID": str(order.get("id") or ""),
+        "Job started (UTC)": start_utc,
+        "Job started (Bangladesh)": start_bd,
+        "Took (s)": took,
+        "Type": "Naam-Nambar Tool (Illustrator)" if is_illustrator else "Naam-Nambar Tool",
+        "What was asked": _text(" | ".join(asked_parts)),
+        "Status": row_status,
+        "Tokens charged": 0 if client_id else "",
+        "Real cost (USD)": 0,
+        "API calls": 0,
+        "Calls of unknown cost": 0,
+        "Resolution": resolution,
+        "Design title": _text(order.get("title") or ""),
+        "Warnings": warnings,
+        "Errors": _text(order.get("error") or ""),
+        "Input files": inputs,
+        "Output files": outputs,
+    }
+
+
+def naam_reading_row(entry: dict, *, event: str | None = None, customer: str = "",
+                     notes: list[str] | None = None) -> dict:
+    """An AI player-list reading's row for the sheet log (without raw pasted text or prompts)."""
+    scope = str(entry.get("scope") or "")
+    login, client_id = _scope_info(scope)
+    ok = bool(entry.get("ok"))
+    cost = entry.get("cost_usd")
+    players = entry.get("players")
+    lines = entry.get("lines")
+
+    if event is None:
+        event = "Naam-Nambar list read" if ok else "Naam-Nambar list failed"
+
+    end_utc, end_bd = _times(entry.get("finished_at") or entry.get("at") or utcnow_iso())
+    start_utc, start_bd = _times(entry.get("at"))
+    sec = entry.get("seconds")
+    took = round(float(sec), 1) if isinstance(sec, (int, float)) and not isinstance(sec, bool) else ""
+
+    lines_num = lines if lines is not None else 0
+    if ok:
+        players_num = players if players is not None else 0
+        asked = f"{_plural(players_num, 'player')} from {_plural(lines_num, 'line')}"
+    else:
+        asked = f"Read list ({_plural(lines_num, 'line')})"
+
+    cost_val = round(cost, 6) if isinstance(cost, (int, float)) and not isinstance(cost, bool) else ""
+
+    return {
+        "Event": event,
+        "Time (UTC)": end_utc,
+        "Time (Bangladesh)": end_bd,
+        "Login": login,
+        "Customer": customer,
+        "Client ID": client_id,
+        "Job ID": str(entry.get("id") or ""),
+        "Job started (UTC)": start_utc,
+        "Job started (Bangladesh)": start_bd,
+        "Took (s)": took,
+        "Type": "Naam-Nambar list reader",
+        "What was asked": asked,
+        "Status": "Done" if ok else "Failed",
+        "Tokens charged": 0 if client_id else "",
+        "Real cost (USD)": cost_val,
+        "Image cost (USD)": 0,
+        "AI designer cost (USD)": cost_val,
+        "API calls": 1,
+        "Calls of unknown cost": 1 if cost is None else 0,
+        "Model": str(entry.get("model") or ""),
+        "Warnings": _text("\n".join(str(n) for n in (notes or []) if n)),
+        "Errors": _text(entry.get("error") or ""),
+    }
+
+
 def backfill_rows(store, entries: list[dict], client_name, read_calls) -> list[dict]:
     """The rows of every job and top-up from before the sheet log, oldest first (the first start only)."""
     charges: dict[str, list[dict]] = {}
@@ -297,10 +492,12 @@ class SheetLog:
         finally:
             tmp.unlink(missing_ok=True)
 
-    def enqueue(self, row: dict) -> None:
+    def enqueue(self, row: dict, *, row_id: str | None = None) -> None:
         """Keep a row (fsync'd) and wake the sender. Never raises: a job must not fail for the sheet."""
         try:
-            row = {"Row ID": f"{self.machine}-{uuid4().hex[:16]}", "Machine": self.machine, **row}
+            rid = row_id or row.get("Row ID") or f"{self.machine}-{uuid4().hex[:16]}"
+            clean = {key: val for key, val in row.items() if key not in ("Row ID", "Machine")}
+            row = {"Row ID": rid, "Machine": self.machine, **clean}
             self.outbox.parent.mkdir(parents=True, exist_ok=True)
             append_line(self.outbox, json.dumps(row, ensure_ascii=False, default=str), sync=True)
             self.status["pending"] += 1
