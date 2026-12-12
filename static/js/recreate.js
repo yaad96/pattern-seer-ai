@@ -423,16 +423,28 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
       value: 'image', split: true, onChange: syncSides,
     });
     backSource.el.querySelector('legend').classList.add('visually-hidden');
-    const reuse = (slot) => {
-      const btn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => {
-        const file = previousFile(slot);
-        if (file) slot.accept(file);
-      } }, icon('copy'), 'Use the previous picture');
-      return { btn, el: h('div', { class: 'reuse-row' }, btn, h('p', { class: 'hint' },
-        'For this panel from the same picture, press “Use the previous picture” or add it again, then box this panel; or add a new picture and box it.')) };
+    const copyFrom = (source, target) => {
+      const file = source.state.file;
+      if (file) target.accept(file);
     };
-    const backReuse = reuse(back);
-    const sleeveReuse = reuse(sleeve);
+    const backBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyFrom(front, back) },
+      icon('copy'), 'Use front picture');
+    const backReuse = {
+      btn: backBtn,
+      el: h('div', { class: 'reuse-row' }, backBtn, h('p', { class: 'hint' },
+        'To crop the back from the front picture, press “Use front picture”, or upload a separate picture.')),
+    };
+    const sleeveFrontBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyFrom(front, sleeve) },
+      icon('copy'), 'Use front picture');
+    const sleeveBackBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copyFrom(back, sleeve) },
+      icon('copy'), 'Use back picture');
+    const sleeveReuseHint = h('p', { class: 'hint' });
+    const sleeveReuse = {
+      btnFront: sleeveFrontBtn,
+      btnBack: sleeveBackBtn,
+      hint: sleeveReuseHint,
+      el: h('div', { class: 'reuse-row' }, h('div', { class: 'reuse-btns' }, sleeveFrontBtn, sleeveBackBtn), sleeveReuseHint),
+    };
     frontTools.hint.textContent = 'Drag the blue box around the front jersey.';
     const backSameHint = h('p', { class: 'hint' }, 'The back is made from the front. Name and number are left off.');
     const backUpload = h('div', { class: 'upload-back' }, backReuse.el, back.el, backTools.el);
@@ -457,28 +469,36 @@ export function initRecreate(root, { customer = false, staff = false, keyPrefix 
     return [['front', front, crop], ['back', back, backCrop], ['sleeve', cust.sleeve, cust.sleeveCrop]]
       .filter(([p]) => sel.includes(p) && !(p === 'back' && backFromFront()));
   }
-  /** The nearest picture above `slot` (for "Use the previous picture"). */
-  function previousFile(slot) {
-    const slots = customerSlots().map((s) => s[1]);
-    for (let i = slots.indexOf(slot) - 1; i >= 0; i -= 1) if (slots[i].state.file) return slots[i].state.file;
-    return null;
-  }
 
   function syncCustomer() {
     const sel = chosen();
     const slots = customerSlots();
     const first = slots.length ? slots[0][1] : null;
-    cust.partFront.hidden = !sel.includes('front');
+    const hasFront = sel.includes('front');
+    const hasOwnBack = sel.includes('back') && !backFromFront();
+    cust.partFront.hidden = !hasFront;
     cust.partBack.hidden = !sel.includes('back');
     cust.partSleeve.hidden = !sel.includes('sleeve');
-    cust.backSource.el.hidden = !sel.includes('front'); // without the front, the back needs its own picture
+    cust.backSource.el.hidden = !hasFront; // without the front, the back needs its own picture
     cust.backSameHint.hidden = staff || !backFromFront();
     if (staff) backMethod.el.hidden = !backFromFront(); // mirror or copy, once the back is made from the front
     cust.backUpload.hidden = backFromFront();
     cust.backReuse.el.hidden = first === back;
+    cust.backReuse.btn.disabled = !front.state.file;
     cust.sleeveReuse.el.hidden = first === cust.sleeve;
-    cust.backReuse.btn.disabled = !previousFile(back);
-    cust.sleeveReuse.btn.disabled = !previousFile(cust.sleeve);
+    cust.sleeveReuse.btnFront.hidden = !hasFront;
+    cust.sleeveReuse.btnFront.disabled = !front.state.file;
+    cust.sleeveReuse.btnBack.hidden = !hasOwnBack;
+    cust.sleeveReuse.btnBack.disabled = !back.state.file;
+    const sleeveHint = hasFront && hasOwnBack
+      ? 'To crop the sleeve from the front or back picture, press a button above, or upload a separate picture.'
+      : hasFront
+        ? 'To crop the sleeve from the front picture, press “Use front picture”, or upload a separate picture.'
+        : 'To crop the sleeve from the back picture, press “Use back picture”, or upload a separate picture.';
+    if (cust.sleeveReuse.hint.dataset.en !== sleeveHint) {
+      cust.sleeveReuse.hint.dataset.en = sleeveHint;
+      cust.sleeveReuse.hint.textContent = sleeveHint;
+    }
     cropTools.hidden = !front.state.size;
     backTools.el.hidden = !back.state.size;
     cust.sleeveTools.el.hidden = !cust.sleeve.state.size;

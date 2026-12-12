@@ -85,20 +85,95 @@ export function statusBadge(status) {
   return h('span', { class: ['badge', 'badge-dot', tone] }, label);
 }
 
-/** Progress panel: spinner, server stage (aria-live), elapsed time and an indeterminate bar. The clock counts
- * from the job's creation, or from `since` (ms) when given: a failed image generated again starts at 0:00.
+const PANEL_NAMES = { front: 'Front', back: 'Back', sleeve: 'Sleeve' };
+const PILL_TEXT = { wait: 'Queued', busy: 'Making', done: 'Ready', failed: 'Failed' };
+
+function panelState(panel, variants, stage) {
+  const v = variants.find((item) => item.panel === panel);
+  if (v && v.status === 'succeeded') return 'done';
+  if (v && v.status === 'failed') return 'failed';
+  const s = String(stage || '');
+  if (panel === 'front' && /front panel|front and back/i.test(s)) return 'busy';
+  if (panel === 'back' && /front and back|back panel|back and sleeve|Making the back from the front/i.test(s)) return 'busy';
+  if (panel === 'sleeve' && /sleeve panel|back and sleeve/i.test(s)) return 'busy';
+  return 'wait';
+}
+
+/** Progress panel: spinner, server stage (aria-live), elapsed time and progress bar (milestone-anchored % for panels).
  * stageText(stage) may reword the server's stage (the customer page leaves out the model's name). */
 export function createProgress({ since, stageText } = {}) {
   const stage = h('span', { class: 'job-progress-stage', 'aria-live': 'polite' }, 'Starting…');
+  const pctEl = h('span', { class: 'job-progress-pct', hidden: true, 'data-no-translate': '' });
   const time = h('span', { class: 'job-progress-time', 'aria-hidden': 'true' }, '0:00');
+  const fill = h('div', { class: 'progress-fill' });
+  const bar = h('div', { class: 'progress-bar', 'aria-hidden': 'true' }, fill);
+  const pills = h('div', { class: 'job-progress-panels', hidden: true });
   const note = h('p', { class: 'job-progress-note' }, 'Image models usually take 20–90 seconds per image.');
   const el = h('div', { class: 'job-progress' },
-    h('div', { class: 'job-progress-row' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), stage, time),
-    h('div', { class: 'progress-bar', 'aria-hidden': 'true' }),
+    h('div', { class: 'job-progress-row' }, h('span', { class: 'spinner', 'aria-hidden': 'true' }), stage, pctEl, time),
+    bar,
+    pills,
     note);
   let start = since || Date.now();
+  let wave = 1;
+  let waveAt = start;
+  let prevPct = 6;
+  let lastJob = null;
+  let pillNodes = null;
   let timer = 0;
   let attached = false;
+
+  const paintPanel = (job) => {
+    const variants = (job && job.variants) || [];
+    const panelList = variants.map((v) => v.panel).filter(Boolean);
+    if (!panelList.length) {
+      bar.classList.remove('is-det');
+      pctEl.hidden = true;
+      pills.hidden = true;
+      return;
+    }
+    bar.classList.add('is-det');
+    pctEl.hidden = false;
+    pills.hidden = false;
+    const s = String((job && job.stage) || '');
+    const twoWave = panelList.includes('sleeve') && panelList.length > 1;
+    let pct;
+    if (!isActive(job.status)) {
+      pct = 100;
+    } else {
+      if (twoWave && wave === 1 && /sleeve panel|back and sleeve|Making the back from the front/i.test(s)) {
+        wave = 2;
+        waveAt = Date.now();
+      }
+      const wSec = Math.max(0, (Date.now() - waveAt) / 1000);
+      let raw;
+      if (twoWave && wave === 1) raw = 6 + 42 * (1 - Math.exp(-wSec / 24));
+      else if (twoWave) raw = 52 + 43 * (1 - Math.exp(-wSec / 26));
+      else if (/Making the back from the front/i.test(s)) raw = 88 + 7 * (1 - Math.exp(-wSec / 4));
+      else raw = 6 + 89 * (1 - Math.exp(-wSec / 28));
+      pct = Math.max(prevPct, Math.min(95, Math.round(raw)));
+    }
+    prevPct = pct;
+    pctEl.textContent = `${pct}%`;
+    fill.style.width = `${pct}%`;
+    fill.classList.toggle('is-done', pct >= 100);
+    if (!pillNodes || pillNodes.length !== panelList.length) {
+      pillNodes = panelList.map((p) => {
+        const stEl = h('span');
+        return { p, node: h('span', { class: 'job-panel-pill is-wait' }, h('span', null, PANEL_NAMES[p] || p), stEl), stEl, shown: '' };
+      });
+      pills.replaceChildren(...pillNodes.map((item) => item.node));
+    }
+    for (const item of pillNodes) {
+      const ps = panelState(item.p, variants, job.stage);
+      if (item.shown !== ps) {
+        item.shown = ps;
+        item.node.className = `job-panel-pill is-${ps}`;
+        item.stEl.textContent = PILL_TEXT[ps] || ps;
+      }
+    }
+  };
+
   const tickClock = () => {
     if (el.isConnected) attached = true;
     else if (attached) {
@@ -107,6 +182,7 @@ export function createProgress({ since, stageText } = {}) {
       return;
     }
     time.textContent = fmtClock(Date.now() - start);
+    if (lastJob) paintPanel(lastJob);
   };
   return {
     el,
@@ -114,8 +190,14 @@ export function createProgress({ since, stageText } = {}) {
       if (job && !since) {
         const created = Date.parse(job.created_at);
         const age = Date.now() - created;
-        if (!Number.isNaN(created) && age >= 0 && age < 6 * 3600 * 1000) start = created;
+        if (!Number.isNaN(created) && age >= 0 && age < 6 * 3600 * 1000) {
+          if (start !== created) {
+            start = created;
+            if (wave === 1) waveAt = created;
+          }
+        }
       }
+      lastJob = job || lastJob;
       let text = job && job.stage ? job.stage : 'Queued';
       if (stageText) text = stageText(text);
       if (meta && meta.offline) text = 'Connection lost. Retrying…';
