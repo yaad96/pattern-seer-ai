@@ -607,33 +607,41 @@ def test_pricing_pages_and_model_studio_only(tmp_path):
         assert initial.status_code == 200
         d = initial.json()
         assert d["nnt_price"] == 2500 and d["combo_price"] == 5000 and d["trial_price"] == 500
-        assert d["fixed_rd_usd"] == 50.0 and d["fixed_reservoir_usd"] == 25.0 and d["fixed_illustrator_usd"] == 30.0
         assert d["trial_upgrade_credit"] is True
+        by_id = {row["id"]: row for row in d["fixed_expenses"]}
+        assert by_id["rd"]["usd"] == 50.0 and by_id["reservoir"]["usd"] == 25.0 and by_id["illustrator"]["usd"] == 30.0
+        assert round(sum(row["usd"] for row in d["fixed_expenses"]), 2) == 115.5
 
         # Reject invalid values cleanly
         assert admin.put("/api/admin/pricing-model", json={"combo_price": -100}).status_code == 422
         assert admin.put("/api/admin/pricing-model", json={"trial_upgrade_credit": "yes"}).status_code == 422
+        assert admin.put("/api/admin/pricing-model", json={"fixed_expenses": "bad"}).status_code == 422
+        assert admin.put("/api/admin/pricing-model", json={"fixed_expenses": [{"name": "Ads", "usd": -5}]}).status_code == 422
 
-        # Save edits and verify immediate reflection
+        # Save edits including deleting a fixed expense and adding a custom one
+        custom_expenses = [row for row in d["fixed_expenses"] if row["id"] != "reservoir"]
+        custom_expenses.append({"id": "ads", "name": "Facebook Ads", "hint": "Monthly promo", "usd": 40.0})
         saved = admin.put(
             "/api/admin/pricing-model",
-            json={"combo_price": 5500, "nnt_price": 2700, "fixed_rd_usd": 65.0, "trial_upgrade_credit": False},
+            json={"combo_price": 5500, "nnt_price": 2700, "fixed_expenses": custom_expenses, "trial_upgrade_credit": False},
         )
         assert saved.status_code == 200
         sb = saved.json()
-        assert sb["combo_price"] == 5500 and sb["nnt_price"] == 2700 and sb["fixed_rd_usd"] == 65.0
-        assert sb["trial_upgrade_credit"] is False and sb["updated_at"]
+        assert sb["combo_price"] == 5500 and sb["nnt_price"] == 2700 and sb["trial_upgrade_credit"] is False and sb["updated_at"]
+        assert [r["id"] for r in sb["fixed_expenses"]] == ["prod_server", "domain", "rd", "illustrator", "other", "ads"]
+        assert round(sum(r["usd"] for r in sb["fixed_expenses"]), 2) == 130.5
 
     # Persists across app restarts in outputs/pricing_model.json
     assert (settings.output_dir / PRICING_MODEL_FILE).is_file()
     with TestClient(create_app(settings)) as restarted:
         assert restarted.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
         reloaded = restarted.get("/api/admin/pricing-model").json()
-        assert reloaded["combo_price"] == 5500 and reloaded["fixed_rd_usd"] == 65.0 and reloaded["trial_upgrade_credit"] is False
+        assert reloaded["combo_price"] == 5500 and reloaded["trial_upgrade_credit"] is False
+        assert [r["id"] for r in reloaded["fixed_expenses"]] == ["prod_server", "domain", "rd", "illustrator", "other", "ads"]
 
         reset = restarted.post("/api/admin/pricing-model/reset")
         assert reset.status_code == 200
         rb = reset.json()
         assert rb["combo_price"] == DEFAULT_PRICING_MODEL["combo_price"]
-        assert rb["fixed_rd_usd"] == 50.0 and rb["trial_upgrade_credit"] is True
+        assert len(rb["fixed_expenses"]) == 6 and rb["trial_upgrade_credit"] is True
 

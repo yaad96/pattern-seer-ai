@@ -32,8 +32,8 @@ const trialNoteEl = h('div', { class: 'p-note-bar' });
 const jobNoteEl = h('div', { class: 'p-note-bar' });
 const paygNoteEl = h('div', { class: 'p-note-bar' });
 const mixNoteEl = h('div', { class: 'p-note-bar' });
-const expenseRealEls = {};
-const expenseStressEls = {};
+const expenseRowsBox = h('div', { class: 'p-expense-list' });
+let expenseRowEls = [];
 const expenseTotalUsdEl = h('div', { class: 'p-num' });
 const expenseTotalRealEl = h('div', { class: 'p-num' });
 const expenseTotalStressEl = h('div', { class: 'p-num' });
@@ -50,9 +50,14 @@ const bus = createSyncBus((incoming) => {
   // If another tab modified the model, pull values smoothly
   if (!model || !incoming) return;
   Object.keys(model).forEach((k) => {
-    if (k in incoming && k !== 'updated_at') model[k] = incoming[k];
+    if (k in incoming && k !== 'updated_at') {
+      model[k] = k === 'fixed_expenses' && Array.isArray(incoming[k])
+        ? incoming[k].map((r) => ({ ...r }))
+        : incoming[k];
+    }
   });
   syncInputsFromModel();
+  renderExpenseRows();
   renderCalculations();
 });
 
@@ -137,30 +142,116 @@ function syncInputsFromModel() {
   }
 }
 
-function expenseRow(key, name, hint) {
-  const inp = h('input', {
-    class: 'p-input',
-    type: 'number',
-    step: '0.5',
-    min: '0',
-    value: model[key],
-  });
-  inp.addEventListener('input', () => {
-    const num = inp.value.trim() === '' ? 0 : Number(inp.value);
-    if (Number.isFinite(num) && num >= 0) onFieldChange(key, num);
-  });
-  inputRefs.set(key, { el: inp, kind: 'number' });
+const LEGACY_EXPENSES = [
+  ['fixed_prod_server_usd', 'prod_server', 'Production Server', 'OVHcloud VPS-2 SG/Mumbai (8 GB RAM, free daily backups)'],
+  ['fixed_domain_usd', 'domain', 'Domain & SSL/R2', '.com domain + free Cloudflare SSL & R2 backup'],
+  ['fixed_rd_usd', 'rd', 'R&D Cost', 'Monthly research, testing & AI dev budget'],
+  ['fixed_reservoir_usd', 'reservoir', 'Reservoir Server Cost', 'Reserve / staging / scale-up server allocation'],
+  ['fixed_illustrator_usd', 'illustrator', 'Illustrator Monthly', 'Adobe Illustrator subscription'],
+  ['fixed_other_usd', 'other', 'Other Fixed Cost', 'Optional misc monthly overhead'],
+];
 
-  const realEl = h('div', { class: 'p-num' });
-  const stressEl = h('div', { class: 'p-num is-muted' });
-  expenseRealEls[key] = realEl;
-  expenseStressEls[key] = stressEl;
+function ensureExpenses() {
+  if (!Array.isArray(model.fixed_expenses)) {
+    model.fixed_expenses = LEGACY_EXPENSES.map(([key, id, name, hint]) => ({
+      id,
+      name,
+      hint,
+      usd: Number(model[key]) || 0,
+    }));
+  }
+  return model.fixed_expenses;
+}
 
-  return h('div', { class: 'p-expense-row' },
-    h('div', { class: 'p-expense-name' }, name, h('span', { class: 'p-expense-hint' }, hint)),
-    h('div', { class: 'p-input-wrap' }, h('span', { class: 'p-prefix' }, '$'), inp, h('span', { class: 'p-suffix' }, '/mo')),
-    realEl,
-    stressEl);
+function addExpenseRow() {
+  const list = ensureExpenses();
+  if (list.length >= 50) return;
+  const id = `exp_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  list.push({ id, name: '', hint: '', usd: 0 });
+  renderExpenseRows(list.length - 1);
+  renderCalculations();
+  scheduleSave();
+}
+
+function renderExpenseRows(focusIndex = -1) {
+  const list = ensureExpenses();
+  expenseRowEls = [];
+  if (list.length === 0) {
+    replace(expenseRowsBox, h('div', { class: 'p-expense-empty' }, 'No fixed expenses listed — total $0.00/mo. Click "+ Add expense" below to add one.'));
+    return;
+  }
+  const nodes = list.map((row, idx) => {
+    const nameIn = h('input', {
+      class: 'p-expense-title-in',
+      type: 'text',
+      maxlength: '80',
+      placeholder: 'Expense name (e.g. Marketing, Staff)',
+      value: row.name || '',
+    });
+    nameIn.addEventListener('input', () => {
+      row.name = nameIn.value;
+      scheduleSave();
+    });
+
+    const hintIn = h('input', {
+      class: 'p-expense-hint-in',
+      type: 'text',
+      maxlength: '140',
+      placeholder: 'Note (optional)',
+      value: row.hint || '',
+    });
+    hintIn.addEventListener('input', () => {
+      row.hint = hintIn.value;
+      scheduleSave();
+    });
+
+    const usdIn = h('input', {
+      class: 'p-input',
+      type: 'number',
+      step: '0.5',
+      min: '0',
+      value: row.usd ?? 0,
+    });
+    usdIn.addEventListener('input', () => {
+      const num = usdIn.value.trim() === '' ? 0 : Number(usdIn.value);
+      if (Number.isFinite(num) && num >= 0) {
+        row.usd = num;
+        renderCalculations();
+        scheduleSave();
+      }
+    });
+
+    const realEl = h('div', { class: 'p-num' });
+    const stressEl = h('div', { class: 'p-num is-muted' });
+    expenseRowEls.push({ row, realEl, stressEl });
+
+    const delBtn = h('button', {
+      type: 'button',
+      class: 'p-del-btn',
+      title: `Delete ${row.name || 'expense'}`,
+      'aria-label': `Delete ${row.name || 'expense'}`,
+      onClick: () => {
+        const cur = ensureExpenses();
+        const at = cur.indexOf(row);
+        if (at >= 0) cur.splice(at, 1);
+        renderExpenseRows();
+        renderCalculations();
+        scheduleSave();
+      },
+    }, '×');
+
+    if (idx === focusIndex) {
+      window.requestAnimationFrame(() => nameIn.focus());
+    }
+
+    return h('div', { class: 'p-expense-row' },
+      h('div', { class: 'p-expense-name' }, nameIn, hintIn),
+      h('div', { class: 'p-input-wrap' }, h('span', { class: 'p-prefix' }, '$'), usdIn, h('span', { class: 'p-suffix' }, '/mo')),
+      realEl,
+      stressEl,
+      delBtn);
+  });
+  replace(expenseRowsBox, ...nodes);
 }
 
 function buildLayout() {
@@ -217,25 +308,26 @@ function buildLayout() {
 
   const fixedCard = h('div', { class: 'p-card' },
     h('div', { class: 'p-card-head' },
-      h('h2', { class: 'p-card-title' }, '2. Monthly Fixed Expenses (Internal — Editable Live)'),
-      h('span', { class: 'p-card-sub' }, 'USD/mo · Real ৳ vs Stress ৳')),
+      h('div', null,
+        h('h2', { class: 'p-card-title' }, '2. Monthly Fixed Expenses (Internal — Editable Live)'),
+        h('div', { class: 'p-card-sub' }, 'Edit names/amounts, delete any row, or add new expenses · USD/mo → Real ৳ & Stress ৳')),
+      h('button', { type: 'button', class: 'p-btn p-btn-primary', onClick: addExpenseRow }, '+ Add expense')),
     h('div', { class: 'p-expense-list' },
       h('div', { class: 'p-expense-row', style: 'border-bottom:1px solid var(--p-border);padding-bottom:8px;font-size:11.5px;color:var(--p-muted);text-transform:uppercase;font-weight:700' },
         h('div', null, 'Expense Item'),
         h('div', null, 'Monthly USD'),
         h('div', { class: 'p-num is-muted' }, 'Real ৳'),
-        h('div', { class: 'p-num is-muted' }, 'Stress ৳')),
-      expenseRow('fixed_prod_server_usd', 'Production Server', 'OVHcloud VPS-2 SG/Mumbai (8 GB RAM, free daily backups)'),
-      expenseRow('fixed_domain_usd', 'Domain & SSL/R2', '.com domain + free Cloudflare SSL & R2 backup'),
-      expenseRow('fixed_rd_usd', 'R&D Cost', 'Monthly research, testing & AI dev budget'),
-      expenseRow('fixed_reservoir_usd', 'Reservoir Server Cost', 'Reserve / staging / scale-up server allocation'),
-      expenseRow('fixed_illustrator_usd', 'Illustrator Monthly', 'Adobe Illustrator subscription'),
-      expenseRow('fixed_other_usd', 'Other Fixed Cost', 'Optional misc monthly overhead'),
+        h('div', { class: 'p-num is-muted' }, 'Stress ৳'),
+        h('div', null, '')),
+      expenseRowsBox,
       h('div', { class: 'p-expense-row is-total' },
         h('div', null, 'Total Monthly Fixed Cost'),
         expenseTotalUsdEl,
         expenseTotalRealEl,
-        expenseTotalStressEl)));
+        expenseTotalStressEl,
+        h('div', null, ''))),
+    h('div', { class: 'p-expense-foot' },
+      h('button', { type: 'button', class: 'p-btn', onClick: addExpenseRow }, '+ Add new expense row')));
 
   const assumptionsCard = h('div', { class: 'p-card' },
     h('div', { class: 'p-card-head' },
@@ -413,10 +505,10 @@ function renderCalculations() {
     h('strong', null, x.mixSum === 100 ? 'Mix sums to 100%' : `Mix sums to ${x.mixSum}% (auto-normalized)`));
 
   // 3. Fixed expense live BDT columns
-  for (const key of Object.keys(expenseRealEls)) {
-    const usd = Number(model[key]) || 0;
-    expenseRealEls[key].textContent = fmtTaka(usd * x.fxReal);
-    expenseStressEls[key].textContent = fmtTaka(usd * x.fxStress);
+  for (const item of expenseRowEls) {
+    const usd = Number(item.row.usd) || 0;
+    item.realEl.textContent = fmtTaka(usd * x.fxReal);
+    item.stressEl.textContent = fmtTaka(usd * x.fxStress);
   }
   expenseTotalUsdEl.textContent = fmtUsd(x.fixedUsd);
   expenseTotalRealEl.textContent = fmtTaka(x.fixedReal);
@@ -475,10 +567,11 @@ function renderCalculations() {
           h('th', null, 'Break-Even (Real / Stress)'))),
         h('tbody', null, ...unitRows))));
 
+  const expCount = ensureExpenses().length;
   replace(pnlSection,
     renderPnlTable(
       `Flagship P&L — All-3-Combo (${fmtTaka(model.combo_price)}/mo · ${model.panels_per_cust} panels + Unlimited NNT)`,
-      `Includes all ${fmtUsd(x.fixedUsd)}/mo fixed costs (Prod Server + Domain + R&D + Reservoir + Illustrator)`,
+      `Includes ${expCount} monthly fixed expense item${expCount === 1 ? '' : 's'} totaling ${fmtUsd(x.fixedUsd)}/mo`,
       comboRows,
     ),
     renderPnlTable(
@@ -501,6 +594,7 @@ resetBtn.addEventListener('click', async () => {
   try {
     model = await resetPricingModel();
     syncInputsFromModel();
+    renderExpenseRows();
     renderCalculations();
     bus.publish(model);
     setStatus('Reset to defaults & synced', 'good');
@@ -515,6 +609,7 @@ async function boot() {
   try {
     model = await fetchPricingModel();
     buildLayout();
+    renderExpenseRows();
     renderCalculations();
     bus.publish(model);
     setStatus('Saved & synced live', 'good');

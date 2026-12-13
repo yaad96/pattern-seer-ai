@@ -135,13 +135,15 @@ export function createSyncBus(onUpdate) {
 
 /** Pure financial calculations shared across KPIs, P&L tables, and unit-economics breakdown. */
 export function computeMetrics(m) {
-  const fixedUsd =
-    (Number(m.fixed_prod_server_usd) || 0) +
-    (Number(m.fixed_domain_usd) || 0) +
-    (Number(m.fixed_rd_usd) || 0) +
-    (Number(m.fixed_reservoir_usd) || 0) +
-    (Number(m.fixed_illustrator_usd) || 0) +
-    (Number(m.fixed_other_usd) || 0);
+  const fixedList = Array.isArray(m.fixed_expenses) ? m.fixed_expenses : null;
+  const fixedUsd = fixedList
+    ? fixedList.reduce((acc, row) => acc + (Number(row && row.usd) || 0), 0)
+    : (Number(m.fixed_prod_server_usd) || 0) +
+      (Number(m.fixed_domain_usd) || 0) +
+      (Number(m.fixed_rd_usd) || 0) +
+      (Number(m.fixed_reservoir_usd) || 0) +
+      (Number(m.fixed_illustrator_usd) || 0) +
+      (Number(m.fixed_other_usd) || 0);
 
   const fxReal = Math.max(1, Number(m.fx_real) || 128);
   const fxStress = Math.max(1, Number(m.fx_stress) || 150);
