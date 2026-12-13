@@ -17,7 +17,7 @@
 import { api, newRequestId } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt, storage, DHAKA, dayIn, bothClocks } from './dom.js';
 import { jobsTable, pricesParts } from './tokenviews.js';
-import { callout, closeDialog, confirmDialog, copyText, field, inputEl, loadingRow, modal, segmented, setBusy, toast } from './ui.js';
+import { callout, closeDialog, confirmDialog, copyText, field, inputEl, labelTable, loadingRow, modal, segmented, setBusy, toast } from './ui.js';
 
 const HASH_CLIENT = /^#client=([a-z0-9]{1,32})$/;
 const RANGES = [['0', 'All time'], ['7', 'Last 7 days'], ['30', 'Last 30 days'], ['90', 'Last 90 days']];
@@ -313,10 +313,10 @@ export function startBoard(options) {
             h('span', { class: 'pay-other' }, other, send)))));
       }
     }
-    return h('table', { class: 'dash-table' },
+    return labelTable(h('table', { class: 'dash-table' },
       h('thead', null, h('tr', null, ['Sent', withClient ? 'Client' : null, 'Taka', 'Tokens', 'TrxID', 'Sent from', 'Status', 'Check']
         .filter((t) => t !== null).map((t) => h('th', { class: t === 'Taka' || t === 'Tokens' ? 'num' : null }, t)))),
-      h('tbody', null, rows));
+      h('tbody', null, rows)));
   }
 
   /* ---------- To do ---------- */
@@ -340,10 +340,10 @@ export function startBoard(options) {
     const full = (p.front || 0) + (p.back_picture || 0) + (p.sleeve || 0);
     const low = overview.clients.filter((c) => c.has_page && c.balance < full);
     return card('Clients running low', low.length
-      ? h('table', { class: 'dash-table' }, h('tbody', null, low.map((c) => h('tr', null,
-        h('td', null, h('a', { href: clientHash(c.slug) }, c.name)),
-        h('td', null, h('span', { class: 'badge badge-danger' }, `${plain(c.balance)} tokens left`)),
-        h('td', { class: 'muted' }, c.last_job_at ? `Last job ${fmtDateTime(c.last_job_at)}` : 'No job yet')))))
+      ? h('div', { class: 'dash-scroll' }, h('table', { class: 'dash-table' }, h('tbody', null, low.map((c) => h('tr', null,
+        h('td', { 'data-label': 'Client' }, h('a', { href: clientHash(c.slug) }, c.name)),
+        h('td', { 'data-label': 'Balance' }, h('span', { class: 'badge badge-danger' }, `${plain(c.balance)} tokens left`)),
+        h('td', { class: 'muted', 'data-label': 'Last job' }, c.last_job_at ? `Last job ${fmtDateTime(c.last_job_at)}` : 'No job yet'))))))
       : h('p', { class: 'hint' }, 'No client is running low.'),
     { note: `Fewer tokens than a full set costs (${fmtInt(full)}), so you can remind them.` });
   }
@@ -504,7 +504,7 @@ export function startBoard(options) {
     const heads = ['Client', 'Phone', 'Balance now', 'Used', 'Added', 'Taka received', 'Jobs',
       ...(costs ? ['Real cost', 'Real cost per 100 tokens'] : []), 'Last job'];
     const words = new Set(['Client', 'Phone', 'Last job']); // the other columns are numbers
-    return h('table', { class: 'dash-table' },
+    return labelTable(h('table', { class: 'dash-table' },
       h('thead', null, h('tr', null, heads.map((t) => h('th', {
         class: [words.has(t) ? null : 'num', t.startsWith('Real cost') ? 'only-you' : null],
       }, t)))),
@@ -522,7 +522,7 @@ export function startBoard(options) {
           k ? h('td', { class: 'num' }, money(k.cost)) : null,
           k ? h('td', { class: 'num' }, k.tokens ? money((k.cost / k.tokens) * 100) : '–') : null,
           h('td', { class: 'nowrap' }, c.last_job_at ? fmtDateTime(c.last_job_at) : '–'));
-      })));
+      }))));
   }
 
   function renderOverview() {
@@ -819,7 +819,7 @@ export function startBoard(options) {
   function topupsTable(list, { withClient = false } = {}) {
     if (!list.length) return h('p', { class: 'hint' }, 'No tokens added yet.');
     const heads = ['Time', withClient ? 'Client' : null, 'Tokens', 'Taka received', 'Note', 'By', 'Balance after'].filter(Boolean);
-    return h('table', { class: 'dash-table' },
+    return labelTable(h('table', { class: 'dash-table' },
       h('thead', null, h('tr', null, heads.map((t) => h('th', {
         class: t === 'Tokens' || t === 'Taka received' || t === 'Balance after' ? 'num' : null,
       }, t)))),
@@ -830,7 +830,7 @@ export function startBoard(options) {
         h('td', { class: 'num' }, typeof t.taka === 'number' ? taka(t.taka) : '–'),
         h('td', null, t.trx ? [h('span', { class: 'badge badge-accent' }, 'bKash'), ' ', h('code', { class: 'pay-code' }, t.trx)] : t.note || ''),
         h('td', null, who(t.by)),
-        h('td', { class: 'num' }, t.balance === undefined || t.balance === null ? '–' : plain(t.balance))))));
+        h('td', { class: 'num' }, t.balance === undefined || t.balance === null ? '–' : plain(t.balance)))))));
   }
 
   function topupsCard(list) {

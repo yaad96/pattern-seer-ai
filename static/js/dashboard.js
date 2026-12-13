@@ -15,7 +15,7 @@ import { h, icon, replace, fmtDateTime, fmtInt, fmtSeconds, fmtUsd, storage, DHA
 import { statusBadge } from './jobs.js';
 import { modelLabel } from './results.js';
 import { TOKEN_ITEMS } from './tokens.js';
-import { callout, confirmDialog, loadingRow, rowOpens, segmented, setBusy, toast } from './ui.js';
+import { callout, confirmDialog, labelTable, loadingRow, rowOpens, segmented, setBusy, toast } from './ui.js';
 
 const PREFS_KEY = 'dashboard.prefs';
 const DAY_MS = 86400000;
@@ -430,7 +430,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
     const rows = [...byType.values()].sort((a, b) => b.cost - a.cost);
     return h('section', { class: 'card' },
       h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'By output type')),
-      h('div', { class: 'card-body dash-scroll' }, h('table', { class: 'dash-table' },
+      h('div', { class: 'card-body dash-scroll' }, labelTable(h('table', { class: 'dash-table' },
         h('thead', null, h('tr', null, ['Output type', 'Jobs', 'AI images', 'Cost', tokensOn() ? 'Our tokens' : null,
           'Average per job', 'Average per image'].filter((t) => t !== null)
           .map((t, i) => h('th', { class: i ? 'num' : null }, t)))),
@@ -441,7 +441,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
           h('td', { class: 'num' }, fmtUsd(r.cost) || '$0'),
           tokensOn() ? h('td', { class: 'num' }, r.ourTokens ? fmtInt(r.ourTokens) : '–') : null,
           h('td', { class: 'num' }, r.costedJobs ? money(r.cost / r.costedJobs) : '–'),
-          h('td', { class: 'num' }, r.ai ? money(r.cost / r.ai) : '–')))))));
+          h('td', { class: 'num' }, r.ai ? money(r.cost / r.ai) : '–'))))))));
   }
 
   function days(rows) {
@@ -459,12 +459,12 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
           h('span', { class: 'muted' }, plural(made, 'job', 'jobs'), ' · ', plural(t.ai || 0, 'AI image', 'AI images'), ' · ',
             fmtUsd(t.cost || 0) || '$0', ' · ', h('span', null, 'API tokens'), ` ${fmtInt(t.input || 0)} / ${fmtInt(t.output || 0)}`,
             ourOf(list) ? [' · ', h('span', null, 'Our tokens'), ` ${fmtInt(ourOf(list))}`] : null)),
-        h('div', { class: 'card-body dash-scroll' }, h('table', { class: 'dash-table' },
+        h('div', { class: 'card-body dash-scroll' }, labelTable(h('table', { class: 'dash-table' },
           h('thead', null, h('tr', null,
             ['Time', 'Job', 'Output type', 'Status', 'Model', 'AI images', 'Input tokens', 'Output tokens', 'Cost', tokensOn() ? 'Our tokens' : null, '']
               .filter((label) => label !== null)
               .map((label, i, all) => h('th', { class: i >= 5 && i < all.length - 1 ? 'num' : null }, label)))),
-          byChat(list).map((g) => (isChat(g[0]) ? chatRows(g) : jobRows(g[0]))))));
+          byChat(list).map((g) => (isChat(g[0]) ? chatRows(g) : jobRows(g[0])))))));
     }));
   }
 
@@ -562,11 +562,11 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
   }
 
   function messagesTable(msgs) {
-    return h('table', { class: 'dash-table dash-calltable dash-msgtable' },
+    return labelTable(h('table', { class: 'dash-table dash-calltable dash-msgtable' },
       h('thead', null, h('tr', null, ['Time', 'Design', 'Message', 'AI designer', 'Image', 'Cost', tokensOn() ? 'Our tokens' : null, 'Status', '']
         .filter((label) => label !== null)
         .map((label, i) => h('th', { class: i >= 3 && i <= (tokensOn() ? 6 : 5) ? 'num' : null }, label)))),
-      msgs.map((r) => messageRows(r)));
+      msgs.map((r) => messageRows(r))));
   }
 
   /** One message of a chat: its words, what its AI designer and its image cost, our tokens, and its calls. */
@@ -696,7 +696,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
   }
 
   function callsTable(calls) {
-    return h('table', { class: 'dash-table dash-calltable' },
+    return labelTable(h('table', { class: 'dash-table dash-calltable' },
       h('thead', null, h('tr', null, ['Time', 'Call', 'Model', 'Size', 'Result', 'Took', 'Input tokens', 'Output tokens', 'Cost']
         .map((label, i) => h('th', { class: i >= 5 ? 'num' : null }, label)))),
       h('tbody', null, calls.map((c) => {
@@ -721,7 +721,7 @@ export function initDashboard({ onOpenJob, onSiteChange, onReport } = {}) {
           h('td', { class: 'num' }, input ? fmtInt(input) : '–', split),
           h('td', { class: 'num' }, k.output ? fmtInt(k.output) : '–'),
           h('td', { class: 'num' }, typeof c.cost_usd === 'number' ? (fmtUsd(c.cost_usd) || '$0') : h('span', { class: 'muted' }, 'Unknown')));
-      })));
+      }))));
   }
 
   /* ---------- our tokens (app/tokens.py) ---------- */

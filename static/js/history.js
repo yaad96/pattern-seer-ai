@@ -20,7 +20,7 @@ import { createCallLog } from './calls.js';
 import { bulletList, cardCost, createResults, customerError, customerWarnings, dotSeparated, jobCostText, modelLabel, renderBrief, specList } from './results.js';
 import { promptBlock } from './settings.js';
 import { part } from './tokenviews.js';
-import { callout, closeDialog, confirmDialog, loadingRow, openLightbox, segmented, setBusy, showDialog, toast } from './ui.js';
+import { callout, closeDialog, confirmDialog, labelTable, loadingRow, openLightbox, segmented, setBusy, showDialog, toast } from './ui.js';
 
 const PAGE = 60;
 const MAX_LIMIT = 500; // GET /api/jobs limit upper bound
@@ -406,7 +406,7 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
       if (onDeleted) onDeleted(r.id);
     });
     const table = rows.length
-      ? h('table', { class: 'dash-table reading-table' },
+      ? labelTable(h('table', { class: 'dash-table reading-table' },
         h('thead', null, h('tr', null, ['#', 'Name', 'Number', 'Size', 'Note'].map((label) => h('th', null, label)))),
         h('tbody', null, rows.map((row, i) => h('tr', null,
           h('td', { class: 'num' }, String(i + 1)),
@@ -415,7 +415,7 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
           h('td', { 'data-no-translate': '' }, row.size || ''),
           h('td', null,
             row.check ? h('span', { class: 'badge badge-danger' }, `Not found in the text as written: ${row.check}`) : null,
-            row.check && row.note ? ' ' : null, row.note ? h('span', { 'data-no-translate': '' }, row.note) : null)))))
+            row.check && row.note ? ' ' : null, row.note ? h('span', { 'data-no-translate': '' }, row.note) : null))))))
       : h('p', { class: 'hint' }, r.status === 'failed'
         ? 'The model gave no reading. The tool read this list its own way instead.' : 'No players were found in this text.');
     replace(body,

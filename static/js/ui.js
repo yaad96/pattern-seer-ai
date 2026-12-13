@@ -24,6 +24,22 @@ export function rowOpens(tr, open, label) {
   return tr;
 }
 
+/** Copy each column header onto its cells' data-label attribute so mobile CSS can render rows as labelled cards. */
+export function labelTable(table) {
+  if (!table || !table.tHead || !table.tHead.rows.length) return table;
+  const labels = Array.from(table.tHead.rows[0].cells, (th) => th.textContent.trim());
+  for (const body of table.tBodies) {
+    for (const tr of body.rows) {
+      if (tr.classList.contains('dash-calls')) continue;
+      Array.from(tr.cells).forEach((td, i) => {
+        if (td.colSpan > 1 || td.hasAttribute('data-label')) return;
+        td.setAttribute('data-label', labels[i] ?? '');
+      });
+    }
+  }
+  return table;
+}
+
 export function announce(text) {
   const live = document.getElementById('sr-live');
   if (!live) return;

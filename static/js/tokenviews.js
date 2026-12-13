@@ -8,7 +8,7 @@ import { fileUrl } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt } from './dom.js';
 import { statusBadge } from './jobs.js';
 import { TOKEN_ITEMS, panelItems } from './tokens.js';
-import { openLightbox, rowOpens } from './ui.js';
+import { labelTable, openLightbox, rowOpens } from './ui.js';
 
 export const ITEM_ORDER = ['front', 'back_picture', 'back_same', 'sleeve', 'design'];
 
@@ -111,7 +111,7 @@ const charged = (job, tokens) => (job.demo ? h('span', { class: 'muted' }, 'Not 
 const opens = (tr, job, onOpen) => (onOpen && !job.deleted ? rowOpens(tr, () => onOpen(job.id), 'Open this job in History') : tr);
 
 function messagesTable(msgs, onOpen) {
-  return h('table', { class: 'dash-table dash-calltable dash-msgtable' },
+  return labelTable(h('table', { class: 'dash-table dash-calltable dash-msgtable' },
     h('thead', null, h('tr', null, ['Time', 'Picture', 'Message', 'Tokens', 'Status']
       .map((t, i) => h('th', { class: i === 3 ? 'num' : null }, t)))),
     h('tbody', null, msgs.map((job) => opens(h('tr', { class: 'dash-msgrow' },
@@ -124,7 +124,7 @@ function messagesTable(msgs, onOpen) {
           h('span', { 'data-no-translate': '' }, job.reply)) : null),
       h('td', { class: 'num' }, job.demo ? charged(job, 0) : job.running ? h('span', { class: 'muted' }, 'Charged when it finishes')
         : job.failed.length ? part('design', 0, true) : h('strong', null, fmtInt(job.tokens))),
-      h('td', null, statusBadge(job.status))), job, onOpen))));
+      h('td', null, statusBadge(job.status))), job, onOpen)))));
 }
 
 /** A job of the Naam-Nambar Tool in these tables (the owner, 2026-12-06): a player list that was read, or a print
@@ -172,10 +172,10 @@ function jobRow(job, ids, client, onOpen) {
  * job's row opens that job (the Supreme dashboard: in its History view). */
 export function jobsTable(jobs, { openChats, ids = false, client = false, onOpen = null }) {
   if (!jobs.length) return null;
-  return h('table', { class: 'dash-table' },
+  return labelTable(h('table', { class: 'dash-table' },
     h('thead', null, h('tr', null, ['Time', client ? 'Client' : null, 'Picture', 'What was made', 'Tokens', 'Status', '']
       .filter((t) => t !== null).map((t) => h('th', { class: t === 'Tokens' ? 'num' : null }, t)))),
-    byChat(jobs).map((g) => (isChat(g[0]) ? chatRows(g, openChats, client, onOpen) : h('tbody', null, jobRow(g[0], ids, client, onOpen)))));
+    byChat(jobs).map((g) => (isChat(g[0]) ? chatRows(g, openChats, client, onOpen) : h('tbody', null, jobRow(g[0], ids, client, onOpen))))));
 }
 
 /** The token prices, one pill per item ("Back (same as front) free"). */
