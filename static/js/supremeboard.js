@@ -18,7 +18,8 @@ import { h, icon, replace, fmtDateTime, fmtInt, storage } from './dom.js';
 import { card, startBoard, taka } from './boards.js';
 import { initDashboard, sum } from './dashboard.js';
 import { initHistory } from './history.js';
-import { pricesParts } from './tokenviews.js';
+import { TOKEN_ITEMS } from './tokens.js';
+import { ITEM_ORDER, pricesParts } from './tokenviews.js';
 import { callout, copyText, field, inputEl, loadingRow, modal, setBusy, toast } from './ui.js';
 
 const GB = 1e9;
@@ -93,6 +94,7 @@ const dash = initDashboard({
     renderSheetLink();
     renderHealth();
     renderSheet();
+    if (!pricesDirty) renderPrices();
     renderStorage();
   },
 });
@@ -185,6 +187,7 @@ const pricesBox = h('div');
 const storageBox = h('div');
 const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, sheetBox, h('div', { class: 'settings-pair' }, pricesBox, storageBox));
 let pay = null; // GET /api/pay/settings
+let pricesDirty = false;
 
 async function loadSettings() {
   freshen(30000);
@@ -332,9 +335,65 @@ function renderSheet() {
 
 function renderPrices() {
   const prices = (report && report.tokens && report.tokens.prices) || (board && board.overview() && board.overview().prices);
-  replace(pricesBox, card('Token prices', prices
-    ? [pricesParts(prices), h('p', { class: 'hint' }, 'Shown here to read. They are changed in the file client_assets/tokens.json, then the app is restarted.')]
-    : h('p', { class: 'hint' }, 'Tokens are off on this server: there is no client_assets/tokens.json.')));
+  if (!prices) {
+    pricesDirty = false;
+    const loaded = Boolean((report && report.tokens) || (board && board.overview()));
+    replace(pricesBox, card('Token prices', loaded
+      ? h('p', { class: 'hint' }, 'Tokens are off on this server: there is no client_assets/tokens.json.')
+      : loadingRow('Loading…')));
+    return;
+  }
+  pricesDirty = false;
+  const inputs = {};
+  const fields = ITEM_ORDER.map((key) => {
+    const inp = inputEl({
+      type: 'number', min: '0', max: '100000', step: '1', inputmode: 'numeric',
+      value: String(prices[key] ?? 0),
+    });
+    inp.addEventListener('input', () => { pricesDirty = true; });
+    inputs[key] = inp;
+    return field(TOKEN_ITEMS[key], inp);
+  });
+  const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Save prices');
+  const form = h('form', { class: 'prices-form' },
+    ...fields,
+    h('div', { class: 'prices-form-actions' }, saveBtn));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const next = {};
+    for (const key of ITEM_ORDER) {
+      const raw = inputs[key].value.trim();
+      const val = Number(raw);
+      if (raw === '' || !Number.isInteger(val) || val < 0 || val > 100000) {
+        toast(`${TOKEN_ITEMS[key]} must be a whole number from 0 to 100,000.`, { kind: 'warning' });
+        inputs[key].focus();
+        return;
+      }
+      next[key] = val;
+    }
+    setBusy(saveBtn, true, 'Saving…');
+    try {
+      const res = await api.saveTokenPrices(next);
+      if (report && report.tokens) {
+        report.tokens.prices = res.prices;
+        report.tokens.prices_updated_at = res.updated_at;
+      }
+      pricesDirty = false;
+      toast('Saved. New token prices apply right away.', { kind: 'success' });
+      renderPrices();
+      if (board) board.reload();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (saveBtn.isConnected) setBusy(saveBtn, false);
+    }
+  });
+  const updatedAt = report && report.tokens && report.tokens.prices_updated_at;
+  replace(pricesBox, card('Token prices', [
+    pricesParts(prices),
+    form,
+    h('p', { class: 'hint' }, 'New prices take effect right away for new jobs (0 = free). Saved on this server across restarts and deploys.'),
+    updatedAt ? h('p', { class: 'hint' }, `Last changed ${fmtDateTime(updatedAt)}.`) : null,
+  ], { note: 'Only you can change token prices. Your partner cannot.' }));
 }
 
 function renderStorage() {

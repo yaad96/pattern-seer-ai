@@ -448,3 +448,91 @@ def test_naam_sheet_rows_and_custom_row_id(tmp_path):
     slog.enqueue(web_row, row_id=f"mac-naam-order-{web_order['id']}")
     stored = json.loads((tmp_path / sheets.OUTBOX).read_text(encoding="utf-8").splitlines()[0])
     assert stored["Row ID"] == f"mac-naam-order-{web_order['id']}" and stored["Machine"] == "mac"
+
+
+def test_token_prices_editable_and_persisted(tmp_path):
+    import json
+    from app import tokens
+
+    # Without client_assets/tokens.json, tokens are off and editing returns 409.
+    off_settings = make_settings(tmp_path / "off", app_password="pw")
+    with TestClient(create_app(off_settings)) as c:
+        assert c.post("/login", data={"username": "studio", "password": "pw", "next": "/"}).status_code == 200
+        r = c.post("/api/tokens/prices", json={"front": 50, "back_picture": 35, "back_same": 0, "sleeve": 25})
+        assert r.status_code == 409
+
+    # With client_assets/tokens.json, head admin can edit prices, partner/demo/anon cannot.
+    assets = tmp_path / "client_assets"
+    assets.mkdir(parents=True, exist_ok=True)
+    (assets / "tokens.json").write_text(json.dumps({
+        "prices": {"front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 75},
+    }), encoding="utf-8")
+    settings = make_settings(tmp_path, client_assets_dir=assets, app_password="pw", demo_password="demo", partner_password="part")
+
+    with TestClient(create_app(settings)) as anon:
+        assert anon.post("/api/tokens/prices", json={"front": 50, "back_picture": 35, "back_same": 0, "sleeve": 25}).status_code == 401
+
+    with TestClient(create_app(settings)) as part:
+        assert part.post("/login", data={"username": "partner", "password": "part", "next": "/partner-dashboard"}).status_code == 200
+        assert part.post("/api/tokens/prices", json={"front": 50, "back_picture": 35, "back_same": 0, "sleeve": 25}).status_code == 403
+
+    with TestClient(create_app(settings)) as demo:
+        assert demo.post("/login", data={"username": "demo", "password": "demo", "next": "/customerep"}).status_code == 200
+        assert demo.post("/api/tokens/prices", json={"front": 50, "back_picture": 35, "back_same": 0, "sleeve": 25}).status_code == 403
+
+    with TestClient(create_app(settings)) as admin:
+        assert admin.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
+        # Invalid values rejected (negative, bool, float).
+        assert admin.post("/api/tokens/prices", json={"front": -1, "back_picture": 30, "back_same": 0, "sleeve": 30}).status_code == 422
+        assert admin.post("/api/tokens/prices", json={"front": True, "back_picture": 30, "back_same": 0, "sleeve": 30}).status_code == 422
+        assert admin.post("/api/tokens/prices", json={"front": 12.5, "back_picture": 30, "back_same": 0, "sleeve": 30}).status_code == 422
+
+        # Save PatternSeer panel prices (keeping design untouched when omitted).
+        saved = admin.post("/api/tokens/prices", json={"front": 55, "back_picture": 35, "back_same": 5, "sleeve": 25})
+        assert saved.status_code == 200, saved.text
+        body = saved.json()
+        assert body["enabled"] is True and body["updated_at"]
+        assert body["prices"] == {"front": 55, "back_picture": 35, "back_same": 5, "sleeve": 25, "design": 75}
+
+        # Immediate reflection in admin usage and partner/supreme client overview.
+        usage = admin.get("/api/admin/usage").json()
+        assert usage["tokens"]["prices"] == body["prices"]
+        assert usage["tokens"]["prices_updated_at"] == body["updated_at"]
+        clients_overview = admin.get("/api/tokens/clients").json()
+        assert clients_overview["prices"] == body["prices"]
+
+        # Saving all 5 prices including design works too.
+        saved2 = admin.post("/api/tokens/prices", json={"front": 60, "back_picture": 40, "back_same": 0, "sleeve": 20, "design": 80})
+        assert saved2.status_code == 200
+        assert saved2.json()["prices"] == {"front": 60, "back_picture": 40, "back_same": 0, "sleeve": 20, "design": 80}
+
+    # Persists in <output_dir>/token_prices.json across restarts and governs new charges.
+    override_file = settings.output_dir / tokens.PRICES_OVERRIDE
+    assert override_file.is_file()
+    with TestClient(create_app(settings)) as restarted:
+        assert restarted.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
+        assert restarted.get("/api/tokens/clients").json()["prices"] == {
+            "front": 60, "back_picture": 40, "back_same": 0, "sleeve": 20, "design": 80,
+        }
+
+    from types import SimpleNamespace
+    book = tokens.TokenBook(settings.output_dir, tokens.load_prices(assets))
+    book.add("acme", 200, "opening", "studio")
+    fake_job = SimpleNamespace(
+        id="20261213-000000-abcdef",
+        kind="recreate",
+        client="acme",
+        charge_variants=[1, 2],
+        options={"panels": ["front", "sleeve"]},
+        variants=[
+            SimpleNamespace(index=1, panel="front", source=None, status="succeeded"),
+            SimpleNamespace(index=2, panel="sleeve", source=None, status="succeeded"),
+        ],
+    )
+    charges = book.settle(fake_job)
+    assert [c["tokens"] for c in charges] == [-60, -20]
+    assert book.balance("acme") == 120
+    # Corrupted override file safely falls back to client_assets/tokens.json without crashing.
+    override_file.write_text("{bad json", encoding="utf-8")
+    fallback = tokens.TokenBook(settings.output_dir, tokens.load_prices(assets))
+    assert fallback.prices.as_dict() == {"front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 75}

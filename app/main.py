@@ -55,7 +55,7 @@ from app.security import (
 )
 from app.site_switch import CLOSED_STATUS, SiteSwitch
 from app.storage import SESSION_ID_RE, JobStore, is_valid_job_id, lock_outputs, utcnow_iso
-from app.tokens import NotEnoughTokens, TokenBook, item_of, load_prices, panel_items
+from app.tokens import MAX_PRICE, NotEnoughTokens, TokenBook, item_of, load_prices, panel_items
 
 __version__ = "1.0.0"
 STATIC_DIR = BASE_DIR / "static"
@@ -129,6 +129,14 @@ class PayPackage(BaseModel):
 class PaySettingsRequest(BaseModel):
     number: str = Field(max_length=30)  # the bKash number clients pay to ("" = buying off)
     packages: list[PayPackage] = Field(max_length=6)
+
+
+class TokenPricesRequest(BaseModel):
+    front: StrictInt = Field(ge=0, le=MAX_PRICE)
+    back_picture: StrictInt = Field(ge=0, le=MAX_PRICE)
+    back_same: StrictInt = Field(ge=0, le=MAX_PRICE)
+    sleeve: StrictInt = Field(ge=0, le=MAX_PRICE)
+    design: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
 
 
 class CustomerEdit(BaseModel):
@@ -770,6 +778,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             report["jobs"].sort(key=lambda j: j["id"], reverse=True)
         taka = taka_since(since_of(days))
         report["tokens"] = {"enabled": book.enabled, "prices": book.prices.as_dict() if book.enabled else None,
+                            "prices_updated_at": book.prices_updated_at if book.enabled else None,
                             "clients": [{"slug": slug, "name": name, "balance": book.balance(slug),
                                          "taka": taka.get(slug, 0)}  # received in the period
                                         for slug, name in client_names().items()]}
@@ -1233,6 +1242,19 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 for e in reversed(book.entries())
                 if e.get("type") != "charge" and not e.get("pay_id") and (not since or e.get("at", "") >= since)]
         return {"days": days, "topups": rows}
+
+    @app.post("/api/tokens/prices")
+    async def token_prices_save(request: Request, body: TokenPricesRequest) -> dict:
+        """Update per-panel and design token prices (head admin only; saved in outputs/token_prices.json)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        if not book.enabled:
+            raise HTTPException(409, "Tokens are not in use.")
+        try:
+            saved = book.set_prices(body.model_dump(exclude_none=True), "studio")
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        return {"enabled": True, **saved}
 
     # -- bKash payments, checked by hand (app/payments.py, 2026-11-24) -------------------------------------------
 

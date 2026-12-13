@@ -24,6 +24,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
@@ -35,6 +36,7 @@ log = logging.getLogger(__name__)
 
 LEDGER = "token_ledger.jsonl"
 PRICES_FILE = "tokens.json"
+PRICES_OVERRIDE = "token_prices.json"
 ITEMS = ("front", "back_picture", "back_same", "sleeve", "design")
 MAX_PRICE = 100_000
 MAX_CHANGE = 10_000_000  # one top-up or correction
@@ -111,7 +113,10 @@ class TokenBook:
 
     def __init__(self, output_dir: Path, prices: Prices | None) -> None:
         self.path = Path(output_dir) / LEDGER
+        self.prices_path = Path(output_dir) / PRICES_OVERRIDE
+        self._base_prices = prices
         self.prices = prices
+        self.prices_updated_at: str | None = None
         self._holds: dict[str, tuple[str, int]] = {}  # a hold id, then the job id -> (client, tokens)
         self.reload()
 
@@ -126,6 +131,63 @@ class TokenBook:
         self._entries = self._read()
         for entry in self._entries:
             self._apply(entry)
+        self._load_prices_override()
+
+    def _load_prices_override(self) -> None:
+        """Layer saved Supreme dashboard prices (<output_dir>/token_prices.json) over client_assets/tokens.json."""
+        if self._base_prices is None:
+            self.prices = None
+            self.prices_updated_at = None
+            return
+        try:
+            raw = json.loads(self.prices_path.read_text(encoding="utf-8"))
+            table = raw.get("prices") if isinstance(raw, dict) else None
+            if not isinstance(table, dict):
+                raise ValueError("missing prices object")
+            merged = self._base_prices.as_dict()
+            for item in ITEMS:
+                if item in table:
+                    value = table[item]
+                    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_PRICE:
+                        raise ValueError(f"invalid price for {item}")
+                    merged[item] = value
+            self.prices = Prices(**merged)
+            self.prices_updated_at = raw.get("updated_at") if isinstance(raw.get("updated_at"), str) else None
+        except FileNotFoundError:
+            self.prices = self._base_prices
+            self.prices_updated_at = None
+        except Exception as exc:
+            log.warning("tokens: ignoring invalid %s (%s: %s)", self.prices_path, type(exc).__name__, exc)
+            self.prices = self._base_prices
+            self.prices_updated_at = None
+
+    def set_prices(self, updates: dict[str, int], by: str = "studio") -> dict:
+        """Update token prices atomically in <output_dir>/token_prices.json so edits survive deploys and restarts."""
+        if self.prices is None:
+            raise ValueError("Tokens are not in use.")
+        merged = self.prices.as_dict()
+        for item, value in updates.items():
+            if item not in ITEMS:
+                raise ValueError(f"Unknown price item: {item}")
+            if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_PRICE:
+                raise ValueError(f"Every price must be a whole number from 0 to {MAX_PRICE}.")
+            merged[item] = value
+        now = utcnow_iso()
+        payload = {"prices": merged, "updated_at": now, "updated_by": by}
+        self.prices_path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self.prices_path.with_name(f".{self.prices_path.name}.{uuid4().hex}.tmp")
+        try:
+            with tmp.open("w", encoding="utf-8") as fh:
+                fh.write(json.dumps(payload, ensure_ascii=False, indent=2))
+                fh.flush()
+                os.fsync(fh.fileno())
+            os.replace(tmp, self.prices_path)
+        finally:
+            tmp.unlink(missing_ok=True)
+        self.prices = Prices(**merged)
+        self.prices_updated_at = now
+        log.warning("tokens: prices changed by %s -> %s", by, merged)
+        return {"prices": merged, "updated_at": now}
 
     @property
     def enabled(self) -> bool:

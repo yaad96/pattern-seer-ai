@@ -308,6 +308,11 @@ export const api = {
     return request('POST', '/api/pay/settings', { json: { number, packages } });
   },
 
+  /** POST /api/tokens/prices {front, back_picture, back_same, sleeve, design?} (head admin) -> {enabled, prices, updated_at}. */
+  saveTokenPrices(prices) {
+    return request('POST', '/api/tokens/prices', { json: prices });
+  },
+
   /** POST /api/pay/requests {tokens, trx, sender, request_id} (a client's own login) -> {payment, repeated}: the
    * client paid for the package of `tokens` tokens with bKash; the payment waits to be checked. */
   buyTokens(tokens, trx, sender, requestId) {

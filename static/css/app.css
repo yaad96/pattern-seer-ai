@@ -1112,6 +1112,8 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
   border: 1px solid var(--border); border-radius: 8px; background: var(--surface-2);
 }
 .pay-package-form { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; align-items: end; gap: 8px; }
+.prices-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
+.prices-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
 
 /* a client's entry point, and the Customer EntryPoint Builder (boards.js, 2026-11-24) */
 .entry-list { align-items: center; }
@@ -1361,6 +1363,8 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
   .pay-number-form > .btn { width: 100%; }
   .pay-package-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .pay-package-form > .btn { grid-column: 1 / -1; width: 100%; }
+  .prices-form { grid-template-columns: minmax(0, 1fr); }
+  .prices-form-actions > .btn { width: 100%; }
   .builder-link-row { flex-direction: column; align-items: stretch; }
   .builder-origin {
     height: auto; padding: 7px 10px;
