@@ -1,0 +1,527 @@
+/* Interactive real-time Partner Pricing & Profit Simulator (/pricing-partner).
+   Every edit updates KPIs, P&L tables, break-even, partner split, and broadcasts
+   live to /pricing-customer while auto-saving to /api/admin/pricing-model. */
+
+import {
+  computeMetrics,
+  createSyncBus,
+  fetchPricingModel,
+  fmtInt,
+  fmtPct,
+  fmtTaka,
+  fmtUsd,
+  h,
+  replace,
+  resetPricingModel,
+  savePricingModel,
+} from './pricing_model.js';
+
+const appEl = document.getElementById('app');
+const syncStatusEl = document.getElementById('syncStatus');
+const resetBtn = document.getElementById('resetBtn');
+
+let model = null;
+let viewMode = 'both'; // 'real' | 'stress' | 'both'
+let saveTimer = 0;
+let saveSeq = 0;
+
+// Dynamic output containers (re-rendered on every input without touching focused inputs!)
+const kpiRow = h('section', { class: 'p-kpis' });
+const bundleNoteEl = h('div', { class: 'p-note-bar' });
+const trialNoteEl = h('div', { class: 'p-note-bar' });
+const jobNoteEl = h('div', { class: 'p-note-bar' });
+const paygNoteEl = h('div', { class: 'p-note-bar' });
+const mixNoteEl = h('div', { class: 'p-note-bar' });
+const expenseRealEls = {};
+const expenseStressEls = {};
+const expenseTotalUsdEl = h('div', { class: 'p-num' });
+const expenseTotalRealEl = h('div', { class: 'p-num' });
+const expenseTotalStressEl = h('div', { class: 'p-num' });
+const pnlSection = h('section', { class: 'p-stack' });
+
+const inputRefs = new Map();
+
+function setStatus(text, kind = '') {
+  syncStatusEl.textContent = text;
+  syncStatusEl.className = `p-pill${kind ? ` is-${kind}` : ''}`;
+}
+
+const bus = createSyncBus((incoming) => {
+  // If another tab modified the model, pull values smoothly
+  if (!model || !incoming) return;
+  Object.keys(model).forEach((k) => {
+    if (k in incoming && k !== 'updated_at') model[k] = incoming[k];
+  });
+  syncInputsFromModel();
+  renderCalculations();
+});
+
+function scheduleSave() {
+  setStatus('Syncing…', 'warn');
+  bus.publish(model);
+  window.clearTimeout(saveTimer);
+  const seq = ++saveSeq;
+  saveTimer = window.setTimeout(async () => {
+    try {
+      const payload = { ...model };
+      delete payload.updated_at;
+      const saved = await savePricingModel(payload);
+      if (seq === saveSeq) {
+        model.updated_at = saved.updated_at;
+        setStatus('Saved & synced live', 'good');
+      }
+    } catch (err) {
+      if (seq === saveSeq) setStatus(`Save error: ${err.message}`, 'bad');
+    }
+  }, 350);
+}
+
+function onFieldChange(key, value) {
+  model[key] = value;
+  renderCalculations();
+  scheduleSave();
+}
+
+function numField(key, label, { prefix = '', suffix = '', step = '1', min = '0', max = '' } = {}) {
+  const inp = h('input', {
+    class: 'p-input',
+    type: 'number',
+    step,
+    min,
+    max: max || null,
+    value: model[key],
+  });
+  inp.addEventListener('input', () => {
+    const raw = inp.value.trim();
+    const num = raw === '' ? 0 : Number(raw);
+    if (Number.isFinite(num) && num >= 0) {
+      onFieldChange(key, num);
+    }
+  });
+  inputRefs.set(key, { el: inp, kind: 'number' });
+  return h('div', { class: 'p-field' },
+    h('label', null, label),
+    h('div', { class: 'p-input-wrap' },
+      prefix ? h('span', { class: 'p-prefix' }, prefix) : null,
+      inp,
+      suffix ? h('span', { class: 'p-suffix' }, suffix) : null));
+}
+
+function textField(key, label, placeholder = '') {
+  const inp = h('input', {
+    class: 'p-input',
+    type: 'text',
+    maxlength: '80',
+    placeholder,
+    value: model[key] || '',
+  });
+  inp.addEventListener('input', () => onFieldChange(key, inp.value));
+  inputRefs.set(key, { el: inp, kind: 'text' });
+  return h('div', { class: 'p-field' },
+    h('label', null, label),
+    h('div', { class: 'p-input-wrap' }, inp));
+}
+
+function checkField(key, label) {
+  const inp = h('input', { type: 'checkbox', checked: Boolean(model[key]) });
+  inp.addEventListener('change', () => onFieldChange(key, inp.checked));
+  inputRefs.set(key, { el: inp, kind: 'bool' });
+  return h('label', { class: 'p-check' }, inp, label);
+}
+
+function syncInputsFromModel() {
+  for (const [key, ref] of inputRefs.entries()) {
+    if (document.activeElement === ref.el) continue;
+    if (ref.kind === 'bool') ref.el.checked = Boolean(model[key]);
+    else ref.el.value = model[key] ?? '';
+  }
+}
+
+function expenseRow(key, name, hint) {
+  const inp = h('input', {
+    class: 'p-input',
+    type: 'number',
+    step: '0.5',
+    min: '0',
+    value: model[key],
+  });
+  inp.addEventListener('input', () => {
+    const num = inp.value.trim() === '' ? 0 : Number(inp.value);
+    if (Number.isFinite(num) && num >= 0) onFieldChange(key, num);
+  });
+  inputRefs.set(key, { el: inp, kind: 'number' });
+
+  const realEl = h('div', { class: 'p-num' });
+  const stressEl = h('div', { class: 'p-num is-muted' });
+  expenseRealEls[key] = realEl;
+  expenseStressEls[key] = stressEl;
+
+  return h('div', { class: 'p-expense-row' },
+    h('div', { class: 'p-expense-name' }, name, h('span', { class: 'p-expense-hint' }, hint)),
+    h('div', { class: 'p-input-wrap' }, h('span', { class: 'p-prefix' }, '$'), inp, h('span', { class: 'p-suffix' }, '/mo')),
+    realEl,
+    stressEl);
+}
+
+function buildLayout() {
+  const customerCard = h('div', { class: 'p-card' },
+    h('div', { class: 'p-card-head' },
+      h('h2', { class: 'p-card-title' }, '1. Customer-Facing Prices (Live-Synced to Bangla Page)'),
+      h('span', { class: 'p-card-sub' }, 'All edits reflect immediately on /pricing-customer')),
+
+    h('div', { class: 'p-section-label' }, 'Monthly Plans'),
+    h('div', { class: 'p-fields cols-3' },
+      numField('combo_price', 'All-3-Combo Price', { prefix: '৳', step: '100' }),
+      numField('ai_price', 'AI-Only (PS + T2D)', { prefix: '৳', step: '100' }),
+      numField('nnt_price', 'NNT-Only (Fixed)', { prefix: '৳', step: '100' })),
+    h('div', { class: 'p-fields cols-4', style: 'margin-top:10px' },
+      numField('combo_tokens', 'Combo Tokens/mo', { step: '100' }),
+      numField('combo_rollover', 'Rollover Cap', { step: '50' }),
+      numField('combo_extra_per_100', 'Combo Extra/100', { prefix: '৳', step: '5' }),
+      numField('ai_extra_per_100', 'AI-Only Extra/100', { prefix: '৳', step: '5' })),
+    h('div', { class: 'p-fields', style: 'margin-top:10px' },
+      numField('ai_tokens', 'AI-Only Tokens/mo', { step: '100' }),
+      numField('nnt_fair_reads', 'NNT Fair-Use AI List Reads/mo', { step: '50' })),
+    bundleNoteEl,
+
+    h('div', { class: 'p-section-label' }, 'New Customer Trial Offer (One-Time)'),
+    h('div', { class: 'p-fields cols-3' },
+      numField('trial_price', 'Trial Price', { prefix: '৳', step: '50' }),
+      numField('trial_tokens', 'Trial Tokens', { step: '50' }),
+      numField('trial_days', 'Trial NNT Days', { suffix: 'days', min: '1' })),
+    checkField('trial_upgrade_credit', 'Upgrade hook: credit full trial price toward Month 1 if they upgrade to All-3-Combo within trial days'),
+    trialNoteEl,
+
+    h('div', { class: 'p-section-label' }, 'Per-Job Multi-Panel Discount (Tokens)'),
+    h('div', { class: 'p-fields cols-4' },
+      numField('job_1_panel', '1 AI Panel', { suffix: 'tk', step: '5' }),
+      numField('job_2_panels', '2 AI Panels', { suffix: 'tk', step: '5' }),
+      numField('job_3_panels', '3 AI Panels (Full)', { suffix: 'tk', step: '5' }),
+      numField('job_design_msg', 'Text-to-Design', { suffix: 'tk', step: '5' })),
+    jobNoteEl,
+
+    h('div', { class: 'p-section-label' }, 'Pay-As-You-Go Token Packs (Extra / Occasional Buyers)'),
+    h('div', { class: 'p-fields cols-3' },
+      numField('payg_starter_tokens', 'Starter Tokens', { step: '50' }),
+      numField('payg_growth_tokens', 'Growth Tokens', { step: '50' }),
+      numField('payg_factory_tokens', 'Factory Tokens', { step: '100' })),
+    h('div', { class: 'p-fields cols-3', style: 'margin-top:8px' },
+      numField('payg_starter_price', 'Starter Price', { prefix: '৳', step: '10' }),
+      numField('payg_growth_price', 'Growth Price', { prefix: '৳', step: '50' }),
+      numField('payg_factory_price', 'Factory Price', { prefix: '৳', step: '50' })),
+    paygNoteEl,
+
+    h('div', { class: 'p-section-label' }, 'Customer Page Contact CTA (Optional)'),
+    textField('contact_phone', 'WhatsApp / Phone shown on bottom of Bangla pricing page', 'e.g. 017XX-XXXXXX (WhatsApp)'),
+  );
+
+  const fixedCard = h('div', { class: 'p-card' },
+    h('div', { class: 'p-card-head' },
+      h('h2', { class: 'p-card-title' }, '2. Monthly Fixed Expenses (Internal — Editable Live)'),
+      h('span', { class: 'p-card-sub' }, 'USD/mo · Real ৳ vs Stress ৳')),
+    h('div', { class: 'p-expense-list' },
+      h('div', { class: 'p-expense-row', style: 'border-bottom:1px solid var(--p-border);padding-bottom:8px;font-size:11.5px;color:var(--p-muted);text-transform:uppercase;font-weight:700' },
+        h('div', null, 'Expense Item'),
+        h('div', null, 'Monthly USD'),
+        h('div', { class: 'p-num is-muted' }, 'Real ৳'),
+        h('div', { class: 'p-num is-muted' }, 'Stress ৳')),
+      expenseRow('fixed_prod_server_usd', 'Production Server', 'OVHcloud VPS-2 SG/Mumbai (8 GB RAM, free daily backups)'),
+      expenseRow('fixed_domain_usd', 'Domain & SSL/R2', '.com domain + free Cloudflare SSL & R2 backup'),
+      expenseRow('fixed_rd_usd', 'R&D Cost', 'Monthly research, testing & AI dev budget'),
+      expenseRow('fixed_reservoir_usd', 'Reservoir Server Cost', 'Reserve / staging / scale-up server allocation'),
+      expenseRow('fixed_illustrator_usd', 'Illustrator Monthly', 'Adobe Illustrator subscription'),
+      expenseRow('fixed_other_usd', 'Other Fixed Cost', 'Optional misc monthly overhead'),
+      h('div', { class: 'p-expense-row is-total' },
+        h('div', null, 'Total Monthly Fixed Cost'),
+        expenseTotalUsdEl,
+        expenseTotalRealEl,
+        expenseTotalStressEl)));
+
+  const assumptionsCard = h('div', { class: 'p-card' },
+    h('div', { class: 'p-card-head' },
+      h('h2', { class: 'p-card-title' }, '3. Cost & Mix Assumptions (Internal)'),
+      h('span', { class: 'p-card-sub' }, 'Real Today vs Worst-Case Stress Test')),
+    h('div', { class: 'p-fields cols-3' },
+      numField('panels_per_cust', 'Panels / Cust / Mo', { step: '10', min: '1' }),
+      numField('custom_customers', 'Custom Cust Count', { step: '1', min: '1' }),
+      numField('partner_split_pct', 'Partner Profit Split', { suffix: '%', step: '5', max: '100' })),
+    h('div', { class: 'p-section-label' }, 'Exchange Rate & Variable AI / Payment Costs'),
+    h('div', { class: 'p-fields' },
+      numField('fx_real', 'FX Rate — Real Today', { prefix: '৳', suffix: '/$', step: '1', min: '1' }),
+      numField('fx_stress', 'FX Rate — Stress Test', { prefix: '৳', suffix: '/$', step: '1', min: '1' }),
+      numField('ai_cost_panel_real', 'OpenAI / Panel — Real', { prefix: '$', step: '0.005' }),
+      numField('ai_cost_panel_stress', 'OpenAI / Panel — Stress', { prefix: '$', step: '0.005' }),
+      numField('nnt_cost_real_bdt', 'NNT AI Cost / Cust — Real', { prefix: '৳', step: '5' }),
+      numField('nnt_cost_stress_bdt', 'NNT AI Cost / Cust — Stress', { prefix: '৳', step: '5' }),
+      numField('fee_pct_real', 'Payment Fee — Real', { suffix: '%', step: '0.1', max: '50' }),
+      numField('fee_pct_stress', 'Payment Fee — Stress', { suffix: '%', step: '0.05', max: '50' })),
+    h('div', { class: 'p-section-label' }, 'Blended Customer Mix (%)'),
+    h('div', { class: 'p-fields cols-3' },
+      numField('mix_combo_pct', 'All-3-Combo', { suffix: '%', step: '5', max: '100' }),
+      numField('mix_ai_pct', 'AI-Only', { suffix: '%', step: '5', max: '100' }),
+      numField('mix_nnt_pct', 'NNT-Only', { suffix: '%', step: '5', max: '100' })),
+    mixNoteEl);
+
+  replace(appEl,
+    kpiRow,
+    h('div', { class: 'p-grid-2' },
+      customerCard,
+      h('div', { class: 'p-stack' }, fixedCard, assumptionsCard)),
+    pnlSection);
+}
+
+function profitCell(amount, margin) {
+  const cls = amount < 0 ? 'p-num is-bad' : 'p-num is-good';
+  return h('td', { class: cls }, `${fmtTaka(amount)} (${fmtPct(margin)})`);
+}
+
+function renderPnlTable(title, subtitle, rows, showSplitNote = false) {
+  const headCells = [h('th', null, 'Scenario'), h('th', null, 'Panels/mo'), h('th', null, 'Revenue')];
+  if (viewMode === 'real' || viewMode === 'both') {
+    headCells.push(
+      h('th', null, 'Var Cost (Real)'),
+      h('th', null, 'Fixed (Real)'),
+      h('th', null, 'Net Profit (Real)'),
+      h('th', null, `Partner (${model.partner_split_pct}%)`),
+    );
+  }
+  if (viewMode === 'stress' || viewMode === 'both') {
+    headCells.push(
+      h('th', null, 'Var Cost (Stress)'),
+      h('th', null, 'Fixed (Stress)'),
+      h('th', null, 'Net Profit (Stress)'),
+      h('th', null, `Partner Stress (${model.partner_split_pct}%)`),
+    );
+  }
+  const bodyRows = rows.map(({ label, data, highlight }) => {
+    const cells = [
+      h('td', null, h('strong', null, label), showSplitNote && data.splitLabel ? h('span', { class: 'p-expense-hint' }, data.splitLabel) : null),
+      h('td', { class: 'p-num is-muted' }, fmtInt(data.panels)),
+      h('td', { class: 'p-num' }, fmtTaka(data.rev)),
+    ];
+    if (viewMode === 'real' || viewMode === 'both') {
+      cells.push(
+        h('td', { class: 'p-num is-muted' }, fmtTaka(data.varReal)),
+        h('td', { class: 'p-num is-muted' }, fmtTaka(data.fixedReal)),
+        profitCell(data.profitReal, data.marginReal),
+        h('td', { class: data.partnerReal < 0 ? 'p-num is-bad' : 'p-num' }, fmtTaka(data.partnerReal)),
+      );
+    }
+    if (viewMode === 'stress' || viewMode === 'both') {
+      cells.push(
+        h('td', { class: 'p-num is-muted' }, fmtTaka(data.varStress)),
+        h('td', { class: 'p-num is-muted' }, fmtTaka(data.fixedStress)),
+        profitCell(data.profitStress, data.marginStress),
+        h('td', { class: data.partnerStress < 0 ? 'p-num is-bad' : 'p-num' }, fmtTaka(data.partnerStress)),
+      );
+    }
+    return h('tr', { class: highlight ? 'is-highlight' : null }, ...cells);
+  });
+
+  return h('div', { class: 'p-card' },
+    h('div', { class: 'p-card-head' },
+      h('div', null, h('h2', { class: 'p-card-title' }, title), h('div', { class: 'p-card-sub' }, subtitle)),
+      modeTabs()),
+    h('div', { class: 'p-table-wrap' },
+      h('table', { class: 'p-table' },
+        h('thead', null, h('tr', null, ...headCells)),
+        h('tbody', null, ...bodyRows))));
+}
+
+function modeTabs() {
+  const opts = [
+    ['both', 'Side-by-Side'],
+    ['real', `Real Today (৳${model.fx_real}/$)`],
+    ['stress', `Stress Test (৳${model.fx_stress}/$)`],
+  ];
+  return h('div', { class: 'p-mode-tabs' }, ...opts.map(([id, label]) => h('button', {
+    type: 'button',
+    class: `p-mode-tab${viewMode === id ? ' is-active' : ''}`,
+    onClick: () => {
+      viewMode = id;
+      renderCalculations();
+    },
+  }, label)));
+}
+
+function fmtBe(n) {
+  return Number.isFinite(n) ? `${n.toFixed(1)} cust` : 'Never';
+}
+
+function renderCalculations() {
+  const x = computeMetrics(model);
+  const customN = Math.max(1, Math.round(Number(model.custom_customers) || 20));
+  const counts = [5, 10, 15];
+  if (!counts.includes(customN)) counts.push(customN);
+
+  const c10 = x.pnlFor(x.combo, 10);
+  const c15 = x.pnlFor(x.combo, 15);
+
+  // 1. KPI strip
+  replace(kpiRow,
+    h('div', { class: 'p-kpi' },
+      h('div', { class: 'p-kpi-label' }, 'Total Monthly Fixed Cost'),
+      h('div', { class: 'p-kpi-value' }, fmtUsd(x.fixedUsd)),
+      h('div', { class: 'p-kpi-note' }, `Real: ${fmtTaka(x.fixedReal)}/mo · Stress: ${fmtTaka(x.fixedStress)}/mo`)),
+    h('div', { class: 'p-kpi' },
+      h('div', { class: 'p-kpi-label' }, 'Break-Even (All-3-Combo)'),
+      h('div', { class: `p-kpi-value${x.combo.breakEvenReal <= 5 ? ' is-good' : ''}` }, fmtBe(x.combo.breakEvenReal)),
+      h('div', { class: 'p-kpi-note' }, `Stress: ${fmtBe(x.combo.breakEvenStress)} · Blended: ${fmtBe(x.blendedUnit.breakEvenReal)}`)),
+    h('div', { class: 'p-kpi' },
+      h('div', { class: 'p-kpi-label' }, '10 Combo Customers · Net Profit'),
+      h('div', { class: `p-kpi-value ${c10.profitReal < 0 ? 'is-bad' : 'is-good'}` }, fmtTaka(c10.profitReal)),
+      h('div', { class: 'p-kpi-note' }, `${fmtPct(c10.marginReal)} margin · Stress: ${fmtTaka(c10.profitStress)} (${fmtPct(c10.marginStress)})`)),
+    h('div', { class: 'p-kpi' },
+      h('div', { class: 'p-kpi-label' }, '15 Combo Customers · Net Profit'),
+      h('div', { class: `p-kpi-value ${c15.profitReal < 0 ? 'is-bad' : 'is-good'}` }, fmtTaka(c15.profitReal)),
+      h('div', { class: 'p-kpi-note' }, `Annualized: ${fmtTaka(c15.profitReal * 12)}/yr · Stress: ${fmtTaka(c15.profitStress)}/mo`)));
+
+  // 2. Inline helper notes
+  bundleNoteEl.className = `p-note-bar ${x.comboSavings > 0 ? 'is-good' : 'is-warn'}`;
+  replace(bundleNoteEl,
+    h('span', null, `AI-Only (${fmtTaka(model.ai_price)}) + NNT-Only (${fmtTaka(model.nnt_price)}) = ${fmtTaka(x.aiOnly.price + x.nntOnly.price)}`),
+    h('strong', null, x.comboSavings > 0
+      ? `Combo saves buyer ${fmtTaka(x.comboSavings)}/mo`
+      : `Combo is ${fmtTaka(Math.abs(x.comboSavings))} above separate total`));
+
+  trialNoteEl.className = `p-note-bar ${x.trial.profitReal >= 0 ? 'is-good' : 'is-warn'}`;
+  replace(trialNoteEl,
+    h('span', null, `Trial (~${x.trial.panels.toFixed(1)} panels): Cost ${fmtTaka(x.trial.varReal)} real / ${fmtTaka(x.trial.varStress)} stress`),
+    h('strong', null, `Trial Profit: ${fmtTaka(x.trial.profitReal)} (${fmtPct(x.trial.marginReal)})`
+      + (model.trial_upgrade_credit ? ` · Month-1 after credit: ${fmtTaka(x.trial.month1UpgradedNet)} (net +${fmtTaka(x.trial.month1UpgradedProfitReal)})` : '')));
+
+  const j1 = Number(model.job_1_panel) || 0;
+  const d2 = j1 > 0 ? (1 - (Number(model.job_2_panels) || 0) / (2 * j1)) * 100 : 0;
+  const d3 = j1 > 0 ? (1 - (Number(model.job_3_panels) || 0) / (3 * j1)) * 100 : 0;
+  jobNoteEl.className = 'p-note-bar';
+  replace(jobNoteEl,
+    h('span', null, `2-panel discount: ${fmtPct(d2)} · 3-panel discount: ${fmtPct(d3)} · Mirrored back: 0 tk (FREE)`),
+    h('strong', null, `Avg ${x.avgTokensPerPanel.toFixed(1)} tk/panel → ${model.panels_per_cust} panels ≈ ${fmtInt(x.tokensForMonthlyPanels)} tk`));
+
+  const rStarter = model.payg_starter_tokens > 0 ? (model.payg_starter_price / model.payg_starter_tokens) * 100 : 0;
+  const rGrowth = model.payg_growth_tokens > 0 ? (model.payg_growth_price / model.payg_growth_tokens) * 100 : 0;
+  const rFactory = model.payg_factory_tokens > 0 ? (model.payg_factory_price / model.payg_factory_tokens) * 100 : 0;
+  const overCap = rStarter > 130.5 || rGrowth > 130.5 || rFactory > 130.5;
+  paygNoteEl.className = `p-note-bar ${overCap ? 'is-warn' : ''}`;
+  replace(paygNoteEl,
+    h('span', null, `Effective / 100 tokens → Starter: ৳${rStarter.toFixed(1)} · Growth: ৳${rGrowth.toFixed(1)} · Factory: ৳${rFactory.toFixed(1)}`),
+    overCap ? h('strong', null, 'Above ৳130/100 ceiling!') : h('strong', null, 'Within ৳130/100 ceiling'));
+
+  mixNoteEl.className = `p-note-bar ${x.mixSum === 100 ? '' : 'is-warn'}`;
+  replace(mixNoteEl,
+    h('span', null, `Blended avg price/customer: ${fmtTaka(x.blendedUnit.price)}/mo`),
+    h('strong', null, x.mixSum === 100 ? 'Mix sums to 100%' : `Mix sums to ${x.mixSum}% (auto-normalized)`));
+
+  // 3. Fixed expense live BDT columns
+  for (const key of Object.keys(expenseRealEls)) {
+    const usd = Number(model[key]) || 0;
+    expenseRealEls[key].textContent = fmtTaka(usd * x.fxReal);
+    expenseStressEls[key].textContent = fmtTaka(usd * x.fxStress);
+  }
+  expenseTotalUsdEl.textContent = fmtUsd(x.fixedUsd);
+  expenseTotalRealEl.textContent = fmtTaka(x.fixedReal);
+  expenseTotalStressEl.textContent = fmtTaka(x.fixedStress);
+
+  // 4. P&L Tables
+  const comboRows = counts.map((n) => ({
+    label: `${n} Customers${n === customN && ![5, 10, 15].includes(n) ? ' (Custom)' : ''}`,
+    data: x.pnlFor(x.combo, n),
+    highlight: n === 10 || n === 15,
+  }));
+  const blendedRows = counts.map((n) => ({
+    label: `${n} Customers${n === customN && ![5, 10, 15].includes(n) ? ' (Custom)' : ''}`,
+    data: x.blendedPnl(n),
+    highlight: n === 10 || n === 15,
+  }));
+  const standaloneRows = [
+    { label: '5 × AI-Only', data: x.pnlFor(x.aiOnly, 5) },
+    { label: '10 × AI-Only', data: x.pnlFor(x.aiOnly, 10) },
+    { label: '15 × AI-Only', data: x.pnlFor(x.aiOnly, 15) },
+    { label: '5 × NNT-Only', data: x.pnlFor(x.nntOnly, 5) },
+    { label: '10 × NNT-Only', data: x.pnlFor(x.nntOnly, 10) },
+    { label: '15 × NNT-Only', data: x.pnlFor(x.nntOnly, 15) },
+  ];
+
+  const unitRows = [
+    ['All-3-Combo', x.combo],
+    ['AI-Only (PatternSeer + T2D)', x.aiOnly],
+    ['NNT-Only (Unlimited NNT)', x.nntOnly],
+    ['Blended Average Customer', x.blendedUnit],
+  ].map(([name, u]) => h('tr', null,
+    h('td', null, h('strong', null, name)),
+    h('td', { class: 'p-num' }, fmtTaka(u.price)),
+    h('td', { class: 'p-num is-muted' }, fmtTaka(u.varAiReal)),
+    h('td', { class: 'p-num is-muted' }, fmtTaka(u.varNntReal)),
+    h('td', { class: 'p-num is-muted' }, fmtTaka(u.varFeeReal)),
+    h('td', { class: u.contribReal >= 0 ? 'p-num is-good' : 'p-num is-bad' }, `${fmtTaka(u.contribReal)} (${u.price > 0 ? fmtPct(u.contribReal / u.price * 100) : '0%'})`),
+    h('td', { class: u.contribStress >= 0 ? 'p-num' : 'p-num is-bad' }, `${fmtTaka(u.contribStress)} (${u.price > 0 ? fmtPct(u.contribStress / u.price * 100) : '0%'})`),
+    h('td', { class: 'p-num' }, `${fmtBe(u.breakEvenReal)} / ${fmtBe(u.breakEvenStress)}`)));
+
+  const unitCard = h('div', { class: 'p-card' },
+    h('div', { class: 'p-card-head' },
+      h('div', null,
+        h('h2', { class: 'p-card-title' }, 'Per-Customer Unit Economics & Break-Even'),
+        h('div', { class: 'p-card-sub' }, `OpenAI: ${fmtTaka(x.aiPanelReal)}/panel real · ${fmtTaka(x.aiPanelStress)}/panel stress · Fixed pool: ${fmtTaka(x.fixedReal)} real / ${fmtTaka(x.fixedStress)} stress`))),
+    h('div', { class: 'p-table-wrap' },
+      h('table', { class: 'p-table' },
+        h('thead', null, h('tr', null,
+          h('th', null, 'Plan'),
+          h('th', null, 'Monthly Price'),
+          h('th', null, 'AI Cost (Real)'),
+          h('th', null, 'NNT AI (Real)'),
+          h('th', null, 'Fee (Real)'),
+          h('th', null, 'Contribution (Real)'),
+          h('th', null, 'Contribution (Stress)'),
+          h('th', null, 'Break-Even (Real / Stress)'))),
+        h('tbody', null, ...unitRows))));
+
+  replace(pnlSection,
+    renderPnlTable(
+      `Flagship P&L — All-3-Combo (${fmtTaka(model.combo_price)}/mo · ${model.panels_per_cust} panels + Unlimited NNT)`,
+      `Includes all ${fmtUsd(x.fixedUsd)}/mo fixed costs (Prod Server + Domain + R&D + Reservoir + Illustrator)`,
+      comboRows,
+    ),
+    renderPnlTable(
+      `Blended Mix P&L (${model.mix_combo_pct}% Combo · ${model.mix_ai_pct}% AI-Only · ${model.mix_nnt_pct}% NNT-Only)`,
+      'Realistic revenue & profit mix across all three plans',
+      blendedRows,
+      true,
+    ),
+    renderPnlTable(
+      'Standalone Comparison — AI-Only vs NNT-Only (5, 10, 15 Customers)',
+      `AI-Only at ${fmtTaka(model.ai_price)}/mo vs NNT-Only at ${fmtTaka(model.nnt_price)}/mo`,
+      standaloneRows,
+    ),
+    unitCard);
+}
+
+resetBtn.addEventListener('click', async () => {
+  resetBtn.disabled = true;
+  setStatus('Resetting…', 'warn');
+  try {
+    model = await resetPricingModel();
+    syncInputsFromModel();
+    renderCalculations();
+    bus.publish(model);
+    setStatus('Reset to defaults & synced', 'good');
+  } catch (err) {
+    setStatus(`Reset failed: ${err.message}`, 'bad');
+  } finally {
+    resetBtn.disabled = false;
+  }
+});
+
+async function boot() {
+  try {
+    model = await fetchPricingModel();
+    buildLayout();
+    renderCalculations();
+    bus.publish(model);
+    setStatus('Saved & synced live', 'good');
+  } catch (err) {
+    setStatus('Load failed', 'bad');
+    replace(appEl, h('div', { class: 'p-card' }, h('strong', null, 'Could not load pricing simulator: '), err.message));
+  }
+}
+
+boot();

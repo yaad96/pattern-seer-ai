@@ -536,3 +536,104 @@ def test_token_prices_editable_and_persisted(tmp_path):
     override_file.write_text("{bad json", encoding="utf-8")
     fallback = tokens.TokenBook(settings.output_dir, tokens.load_prices(assets))
     assert fallback.prices.as_dict() == {"front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 75}
+
+
+def test_pricing_pages_and_model_studio_only(tmp_path):
+    """Both /pricing-partner and /pricing-customer (and /api/admin/pricing-model) require the studio login only,
+    persist edits across restarts, validate bad values, and are never exposed via /static/."""
+    from app.pricing_model import DEFAULT_PRICING_MODEL, PRICING_MODEL_FILE
+
+    from PIL import Image
+
+    assets = tmp_path / "assets"
+    assets.mkdir()
+    Image.new("RGB", (8, 8), (29, 78, 216)).save(assets / "logo.png")
+    (assets / "clients.json").write_text(
+        json.dumps({
+            "clients": [{
+                "slug": "acme",
+                "name": "Acme",
+                "colors": {"primary": "#1d4ed8", "secondary": "#0ea5e9", "tertiary": "#047857"},
+                "logo": "logo.png",
+                "login": {"username": "acme", "password": "cpw"},
+            }]
+        }),
+        encoding="utf-8",
+    )
+    settings = make_settings(
+        tmp_path,
+        app_username="studio",
+        app_password="pw",
+        partner_username="partner",
+        partner_password="ppw",
+        demo_username="demo",
+        demo_password="dpw",
+        client_assets_dir=assets,
+    )
+
+    with TestClient(create_app(settings)) as anon:
+        for page in ("/pricing-partner", "/pricing-customer"):
+            r = anon.get(page, follow_redirects=False)
+            assert r.status_code == 303 and r.headers["location"].startswith("/login?next=")
+        assert anon.get("/api/admin/pricing-model").status_code == 401
+        assert anon.put("/api/admin/pricing-model", json={"combo_price": 5200}).status_code == 401
+        assert anon.post("/api/admin/pricing-model/reset").status_code == 401
+
+    for uname, upw, expected_redirect in (
+        ("partner", "ppw", "/partner-dashboard"),
+        ("demo", "dpw", "/customerep"),
+        ("acme", "cpw", "/client_acme"),
+    ):
+        with TestClient(create_app(settings)) as other:
+            assert other.post("/login", data={"username": uname, "password": upw, "next": "/"}).status_code == 200
+            for page in ("/pricing-partner", "/pricing-customer"):
+                r = other.get(page, follow_redirects=False)
+                assert r.status_code == 303 and r.headers["location"] == expected_redirect
+            assert other.get("/api/admin/pricing-model").status_code == 403
+            assert other.put("/api/admin/pricing-model", json={"combo_price": 5200}).status_code == 403
+            assert other.post("/api/admin/pricing-model/reset").status_code == 403
+            # Private HTML files are NOT inside /static/.
+            assert other.get("/static/pricing-partner.html").status_code == 404
+            assert other.get("/static/pricing-customer.html").status_code == 404
+
+    with TestClient(create_app(settings)) as admin:
+        assert admin.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
+        p1 = admin.get("/pricing-partner")
+        p2 = admin.get("/pricing-customer")
+        assert p1.status_code == 200 and "Partner Pricing" in p1.text and "/pricing-customer" in p1.text
+        assert p2.status_code == 200 and "কাস্টমার প্রাইসিং" in p2.text
+
+        initial = admin.get("/api/admin/pricing-model")
+        assert initial.status_code == 200
+        d = initial.json()
+        assert d["nnt_price"] == 2500 and d["combo_price"] == 5000 and d["trial_price"] == 500
+        assert d["fixed_rd_usd"] == 50.0 and d["fixed_reservoir_usd"] == 25.0 and d["fixed_illustrator_usd"] == 30.0
+        assert d["trial_upgrade_credit"] is True
+
+        # Reject invalid values cleanly
+        assert admin.put("/api/admin/pricing-model", json={"combo_price": -100}).status_code == 422
+        assert admin.put("/api/admin/pricing-model", json={"trial_upgrade_credit": "yes"}).status_code == 422
+
+        # Save edits and verify immediate reflection
+        saved = admin.put(
+            "/api/admin/pricing-model",
+            json={"combo_price": 5500, "nnt_price": 2700, "fixed_rd_usd": 65.0, "trial_upgrade_credit": False},
+        )
+        assert saved.status_code == 200
+        sb = saved.json()
+        assert sb["combo_price"] == 5500 and sb["nnt_price"] == 2700 and sb["fixed_rd_usd"] == 65.0
+        assert sb["trial_upgrade_credit"] is False and sb["updated_at"]
+
+    # Persists across app restarts in outputs/pricing_model.json
+    assert (settings.output_dir / PRICING_MODEL_FILE).is_file()
+    with TestClient(create_app(settings)) as restarted:
+        assert restarted.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
+        reloaded = restarted.get("/api/admin/pricing-model").json()
+        assert reloaded["combo_price"] == 5500 and reloaded["fixed_rd_usd"] == 65.0 and reloaded["trial_upgrade_credit"] is False
+
+        reset = restarted.post("/api/admin/pricing-model/reset")
+        assert reset.status_code == 200
+        rb = reset.json()
+        assert rb["combo_price"] == DEFAULT_PRICING_MODEL["combo_price"]
+        assert rb["fixed_rd_usd"] == 50.0 and rb["trial_upgrade_credit"] is True
+

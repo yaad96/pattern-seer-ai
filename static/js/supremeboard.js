@@ -185,7 +185,12 @@ const payBox = h('div');
 const sheetBox = h('div');
 const pricesBox = h('div');
 const storageBox = h('div');
-const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, sheetBox, h('div', { class: 'settings-pair' }, pricesBox, storageBox));
+const pricingSimBox = card('Pricing & Profit Simulator', [
+  h('p', { class: 'hint' }, 'Private interactive pricing calculator for partner discussions (R&D, server, and Illustrator fixed costs) synced live with the Bangla customer pricing page.'),
+  h('div', { style: 'margin-top:10px' },
+    h('a', { class: 'btn btn-primary', href: '/pricing-partner' }, icon('chart'), 'Open Pricing Simulator')),
+], { note: 'Studio login only.' });
+const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, sheetBox, h('div', { class: 'settings-pair' }, pricesBox, storageBox), pricingSimBox);
 let pay = null; // GET /api/pay/settings
 let pricesDirty = false;
 

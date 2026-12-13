@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en" data-pricing="partner">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<meta name="robots" content="noindex">
+<title>Design Solutions — Partner Pricing &amp; Profit Simulator</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%231d4ed8'/%3E%3Cpath d='M9.9 5.7C10.46 6.61 11.16 7.1 12 7.1S13.54 6.61 14.1 5.7L17.6 7.1 19.35 10.25 16.9 11.65 16.2 10.95V18.3H7.8V10.95L7.1 11.65 4.65 10.25 6.4 7.1Z' fill='%23fff'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="/static/css/pricing.css">
+<script type="module" src="/static/js/pricing_partner.js"></script>
+</head>
+<body>
+<header class="p-topbar">
+  <div class="p-topbar-inner">
+    <div class="p-brand">
+      <div class="p-logo">DS</div>
+      <div>
+        <div class="p-brand-title">Design Solutions — Partner Pricing &amp; Profit Simulator</div>
+        <div class="p-brand-sub">Private (Studio login only) · Every price edit syncs live to the Bangla customer pricing page</div>
+      </div>
+    </div>
+    <div class="p-actions">
+      <span id="syncStatus" class="p-pill">Loading…</span>
+      <a class="p-btn" href="/supreme-dashboard#settings">← Settings</a>
+      <a class="p-btn p-btn-good" href="/pricing-customer" target="_blank" rel="noopener">Open Customer Pricing Page (Bangla) ↗</a>
+      <button type="button" id="resetBtn" class="p-btn p-btn-danger">Reset defaults</button>
+    </div>
+  </div>
+</header>
+<main id="app" class="p-wrap">
+  <div class="p-card">Loading pricing model…</div>
+</main>
+</body>
+</html>

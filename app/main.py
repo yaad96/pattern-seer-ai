@@ -29,6 +29,7 @@ from app.config import BASE_DIR, SHEET_KEY_FILE, Settings, get_settings
 from app.imaging.io import ImageInputError, load_upload
 from app.payments import PayBook, PayError, reason_text
 from app.pipeline import JobError, JobManager, derives_back, uses_back_picture
+from app.pricing_model import PricingModelStore
 from app.providers.registry import ProviderRegistry
 from app.schemas import (
     DesignOptions,
@@ -59,6 +60,7 @@ from app.tokens import MAX_PRICE, NotEnoughTokens, TokenBook, item_of, load_pric
 
 __version__ = "1.0.0"
 STATIC_DIR = BASE_DIR / "static"
+PAGES_DIR = BASE_DIR / "app" / "pages"
 
 MEDIA_TYPES = {
     ".png": "image/png",
@@ -383,6 +385,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         sheet.reload()
         site.reload()
         pays.reload()
+        pricing_model.reload()
         repaired = pays.repair(book.by_request)  # approved just as the last server stopped: the tokens are in the ledger
         if repaired:
             log.warning("payments: %d payment(s) whose tokens were already added are now marked approved", repaired)
@@ -451,6 +454,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.registry = registry
     site = SiteSwitch(settings.output_dir)  # the dashboard's open/closed switch, kept in outputs/site_closed.json
     app.state.site = site
+    pricing_model = PricingModelStore(settings.output_dir)
+    app.state.pricing_model = pricing_model
     # The client pages /client_<name> and their own logins (app/clients.py): those written by hand in the git-ignored
     # client_assets/, then those made on the dashboards (app/customers.py, in <output_dir>/clients/). `clients` and
     # `logins` are the app's own, shared with the middleware: the builder adds to them while the app runs.
@@ -1866,6 +1871,44 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if is_limited(request):
             raise limited_refusal(request)
         return FileResponse(STATIC_DIR / "supreme-dashboard.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/pricing-partner", include_in_schema=False)
+    async def pricing_partner_page(request: Request) -> FileResponse:
+        """Private real-time pricing & profit simulator for head admin + partner discussions (studio login only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        return FileResponse(PAGES_DIR / "pricing-partner.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/pricing-customer", include_in_schema=False)
+    async def pricing_customer_page(request: Request) -> FileResponse:
+        """Private Bangla customer-facing pricing sheet synced live with /pricing-partner (studio login only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        return FileResponse(PAGES_DIR / "pricing-customer.html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/api/admin/pricing-model")
+    async def pricing_model_get(request: Request) -> dict:
+        """Read the saved editable pricing model (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        return pricing_model.get()
+
+    @app.put("/api/admin/pricing-model")
+    async def pricing_model_put(request: Request, body: dict) -> dict:
+        """Persist real-time edits from the partner pricing simulator (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        try:
+            return pricing_model.save(body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/admin/pricing-model/reset")
+    async def pricing_model_reset(request: Request) -> dict:
+        """Reset the pricing simulator & customer pricing sheet back to defaults (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        return pricing_model.reset()
 
     app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
     return app
