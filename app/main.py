@@ -135,10 +135,14 @@ class PaySettingsRequest(BaseModel):
 
 
 class TokenPricesRequest(BaseModel):
-    front: StrictInt = Field(ge=0, le=MAX_PRICE)
-    back_picture: StrictInt = Field(ge=0, le=MAX_PRICE)
-    back_same: StrictInt = Field(ge=0, le=MAX_PRICE)
-    sleeve: StrictInt = Field(ge=0, le=MAX_PRICE)
+    """Update multi-panel bundle prices (preferred) and/or legacy per-panel fields (head admin only)."""
+    job_1_panel: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+    job_2_panels: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+    job_3_panels: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+    back_same: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+    front: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+    back_picture: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+    sleeve: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
     design: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
 
 
@@ -562,13 +566,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if not made_by(request, job):
                 raise HTTPException(404, "Job not found.")
 
-    def hold_tokens(request: Request, items: list[str]) -> str | None:
+    def hold_tokens(request: Request, items: list[str], *, prior_ai_panels: int = 0) -> str | None:
         """For a client login, hold the price of `items` (app/tokens.py) before its job starts; 402 when the purse
         can't cover it. None when nothing is held: another login, tokens off, or a free job (a mirrored back)."""
         client = client_login(request)
         if client is None or not book.enabled:
             return None
-        need = sum(book.prices.of(item) for item in items)
+        need = book.prices.cost_of(items, prior_ai_panels=prior_ai_panels)
         if need <= 0:
             return None
         try:
@@ -1281,7 +1285,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not book.enabled:
             raise HTTPException(409, "Tokens are not in use.")
         try:
-            saved = book.set_prices(body.model_dump(exclude_none=True), "studio")
+            updates = body.model_dump(exclude_none=True)
+            if not updates:
+                raise ValueError("Provide at least one price to update.")
+            saved = book.set_prices(updates, "studio")
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"enabled": True, **saved}
@@ -1735,7 +1742,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # the client's own retry costs the price of what it makes (charged when it comes out: the image, and for a
             # front a failed back made from it, which follows); the studio's retry is free
             charge = known is not None and known.client is not None and client_login(request) == known.client
-            hold = hold_tokens(request, mgr.retry_items(known, index) if charge else [])
+            prior_ai = book.charged_ai_panels(known.id) if charge and known is not None else 0
+            hold = hold_tokens(request, mgr.retry_items(known, index) if charge else [], prior_ai_panels=prior_ai)
             try:
                 rate_limit(request)
                 try:

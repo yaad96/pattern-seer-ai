@@ -11,6 +11,8 @@ import { TOKEN_ITEMS, panelItems } from './tokens.js';
 import { labelTable, openLightbox, rowOpens } from './ui.js';
 
 export const ITEM_ORDER = ['front', 'back_picture', 'back_same', 'sleeve', 'design'];
+// What customers and dashboards see under "Token prices": count-based multi-panel tiers + free back copy (T2D hidden).
+export const PRICE_ORDER = ['job_1_panel', 'job_2_panels', 'job_3_panels', 'back_same'];
 
 /** One priced part of a job: "Front N", "Back (same as front) free"; a failed one "Sleeve failed, not charged". */
 export function part(item, tokens, failed) {
@@ -178,7 +180,8 @@ export function jobsTable(jobs, { openChats, ids = false, client = false, onOpen
     byChat(jobs).map((g) => (isChat(g[0]) ? chatRows(g, openChats, client, onOpen) : h('tbody', null, jobRow(g[0], ids, client, onOpen))))));
 }
 
-/** The token prices, one pill per item ("Back (same as front) free"). */
+/** The token prices, one pill per tier ("1 panel 40", "2 panels (same job) 70", "3 panels (full set) 100", "Back (copy of front) free"). */
 export function pricesParts(prices) {
-  return h('div', { class: 'cb-parts' }, ITEM_ORDER.map((item) => part(item, prices[item], false)));
+  const keys = typeof prices.job_1_panel === 'number' ? PRICE_ORDER : ['front', 'back_picture', 'back_same', 'sleeve'];
+  return h('div', { class: 'cb-parts' }, keys.map((item) => part(item, prices[item], false)));
 }

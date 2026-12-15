@@ -198,25 +198,52 @@ export function computeMetrics(m) {
   }
 
   const combo = planUnit(m.combo_price, true, true);
-  const aiOnly = planUnit(m.ai_price, true, false);
   const nntOnly = planUnit(m.nnt_price, false, true);
 
-  function pnlFor(unit, count) {
+  // Extra locked-computer seat add-on (near-zero variable cost: bKash fee + small incremental NNT reads)
+  const seatPrice = Math.max(0, Number(m.extra_device_price) || 0);
+  const seatVarNntReal = Math.min(nntReal, 5);
+  const seatVarNntStress = Math.min(nntStress, 10);
+  const extraSeat = {
+    price: seatPrice,
+    hasAi: false,
+    hasNnt: true,
+    varAiReal: 0,
+    varAiStress: 0,
+    varNntReal: seatVarNntReal,
+    varNntStress: seatVarNntStress,
+    varFeeReal: seatPrice * feeReal,
+    varFeeStress: seatPrice * feeStress,
+    varReal: seatVarNntReal + seatPrice * feeReal,
+    varStress: seatVarNntStress + seatPrice * feeStress,
+  };
+  extraSeat.contribReal = extraSeat.price - extraSeat.varReal;
+  extraSeat.contribStress = extraSeat.price - extraSeat.varStress;
+  extraSeat.breakEvenReal = extraSeat.contribReal > 0 ? fixedReal / extraSeat.contribReal : Infinity;
+  extraSeat.breakEvenStress = extraSeat.contribStress > 0 ? fixedStress / extraSeat.contribStress : Infinity;
+
+  function pnlFor(unit, count, { extraSeats = 0 } = {}) {
     const n = Math.max(0, Number(count) || 0);
-    const rev = unit.price * n;
+    const s = Math.max(0, Number(extraSeats) || 0);
+    const revBase = unit.price * n;
+    const revSeats = extraSeat.price * s;
+    const rev = revBase + revSeats;
     const aiReal = unit.varAiReal * n;
     const aiStress = unit.varAiStress * n;
-    const nntR = unit.varNntReal * n;
-    const nntS = unit.varNntStress * n;
-    const fReal = unit.varFeeReal * n;
-    const fStress = unit.varFeeStress * n;
-    const varReal = unit.varReal * n;
-    const varStress = unit.varStress * n;
+    const nntR = unit.varNntReal * n + extraSeat.varNntReal * s;
+    const nntS = unit.varNntStress * n + extraSeat.varNntStress * s;
+    const fReal = unit.varFeeReal * n + extraSeat.varFeeReal * s;
+    const fStress = unit.varFeeStress * n + extraSeat.varFeeStress * s;
+    const varReal = unit.varReal * n + extraSeat.varReal * s;
+    const varStress = unit.varStress * n + extraSeat.varStress * s;
     const profitReal = rev - fixedReal - varReal;
     const profitStress = rev - fixedStress - varStress;
     return {
       count: n,
+      extraSeats: s,
       panels: unit.hasAi ? Math.round(panels * n) : 0,
+      revBase,
+      revSeats,
       rev,
       fixedReal,
       fixedStress,
@@ -239,28 +266,28 @@ export function computeMetrics(m) {
     };
   }
 
-  // Blended mix weighted unit
+  // 2-tier blended mix (Combo + NNT-Only) + optional extra computer seats attach rate
   const mc = Math.max(0, Number(m.mix_combo_pct) || 0);
-  const ma = Math.max(0, Number(m.mix_ai_pct) || 0);
   const mn = Math.max(0, Number(m.mix_nnt_pct) || 0);
-  const mixSum = mc + ma + mn;
+  const mixSum = mc + mn;
   const wc = mixSum > 0 ? mc / mixSum : 1;
-  const wa = mixSum > 0 ? ma / mixSum : 0;
   const wn = mixSum > 0 ? mn / mixSum : 0;
+  const seatAttach = Math.max(0, Number(m.extra_seat_attach_pct) || 0) / 100;
 
   const blendedUnit = {
-    price: combo.price * wc + aiOnly.price * wa + nntOnly.price * wn,
-    hasAi: wc + wa > 0,
-    hasNnt: wc + wn > 0,
-    varAiReal: combo.varAiReal * wc + aiOnly.varAiReal * wa,
-    varAiStress: combo.varAiStress * wc + aiOnly.varAiStress * wa,
-    varNntReal: combo.varNntReal * wc + nntOnly.varNntReal * wn,
-    varNntStress: combo.varNntStress * wc + nntOnly.varNntStress * wn,
-    varFeeReal: combo.varFeeReal * wc + aiOnly.varFeeReal * wa + nntOnly.varFeeReal * wn,
-    varFeeStress: combo.varFeeStress * wc + aiOnly.varFeeStress * wa + nntOnly.varFeeStress * wn,
-    varReal: combo.varReal * wc + aiOnly.varReal * wa + nntOnly.varReal * wn,
-    varStress: combo.varStress * wc + aiOnly.varStress * wa + nntOnly.varStress * wn,
-    aiShare: wc + wa,
+    price: combo.price * wc + nntOnly.price * wn + extraSeat.price * seatAttach,
+    basePrice: combo.price * wc + nntOnly.price * wn,
+    hasAi: wc > 0,
+    hasNnt: true,
+    varAiReal: combo.varAiReal * wc,
+    varAiStress: combo.varAiStress * wc,
+    varNntReal: combo.varNntReal * wc + nntOnly.varNntReal * wn + extraSeat.varNntReal * seatAttach,
+    varNntStress: combo.varNntStress * wc + nntOnly.varNntStress * wn + extraSeat.varNntStress * seatAttach,
+    varFeeReal: combo.varFeeReal * wc + nntOnly.varFeeReal * wn + extraSeat.varFeeReal * seatAttach,
+    varFeeStress: combo.varFeeStress * wc + nntOnly.varFeeStress * wn + extraSeat.varFeeStress * seatAttach,
+    varReal: combo.varReal * wc + nntOnly.varReal * wn + extraSeat.varReal * seatAttach,
+    varStress: combo.varStress * wc + nntOnly.varStress * wn + extraSeat.varStress * seatAttach,
+    aiShare: wc,
   };
   blendedUnit.contribReal = blendedUnit.price - blendedUnit.varReal;
   blendedUnit.contribStress = blendedUnit.price - blendedUnit.varStress;
@@ -268,14 +295,57 @@ export function computeMetrics(m) {
   blendedUnit.breakEvenStress = blendedUnit.contribStress > 0 ? fixedStress / blendedUnit.contribStress : Infinity;
 
   function blendedPnl(count) {
-    const out = pnlFor(blendedUnit, count);
-    out.panels = Math.round(panels * count * blendedUnit.aiShare);
     const nCombo = Math.round(count * wc);
-    const nAi = Math.round(count * wa);
-    const nNnt = Math.max(0, count - nCombo - nAi);
-    out.splitLabel = `${nCombo} Combo · ${nAi} AI · ${nNnt} NNT`;
-    return out;
+    const nNnt = Math.max(0, count - nCombo);
+    const nSeats = Math.round(count * seatAttach);
+    const revBase = nCombo * combo.price + nNnt * nntOnly.price;
+    const revSeats = nSeats * extraSeat.price;
+    const rev = revBase + revSeats;
+    const aiReal = nCombo * combo.varAiReal;
+    const aiStress = nCombo * combo.varAiStress;
+    const nntR = nCombo * combo.varNntReal + nNnt * nntOnly.varNntReal + nSeats * extraSeat.varNntReal;
+    const nntS = nCombo * combo.varNntStress + nNnt * nntOnly.varNntStress + nSeats * extraSeat.varNntStress;
+    const fReal = rev * feeReal;
+    const fStress = rev * feeStress;
+    const varReal = aiReal + nntR + fReal;
+    const varStress = aiStress + nntS + fStress;
+    const profitReal = rev - fixedReal - varReal;
+    const profitStress = rev - fixedStress - varStress;
+    return {
+      count,
+      extraSeats: nSeats,
+      panels: Math.round(panels * nCombo),
+      revBase,
+      revSeats,
+      rev,
+      fixedReal,
+      fixedStress,
+      aiReal,
+      aiStress,
+      nntReal: nntR,
+      nntStress: nntS,
+      feeReal: fReal,
+      feeStress: fStress,
+      varReal,
+      varStress,
+      profitReal,
+      profitStress,
+      marginReal: rev > 0 ? (profitReal / rev) * 100 : 0,
+      marginStress: rev > 0 ? (profitStress / rev) * 100 : 0,
+      partnerReal: profitReal * splitPct,
+      ownerReal: profitReal * (1 - splitPct),
+      partnerStress: profitStress * splitPct,
+      ownerStress: profitStress * (1 - splitPct),
+      splitLabel: `${nCombo} Combo · ${nNnt} NNT${nSeats > 0 ? ` · +${nSeats} extra PC${nSeats === 1 ? '' : 's'}` : ''}`,
+    };
   }
+
+  // Incremental PatternSeer price inside Combo vs NNT-Only (protects against margin cannibalization!)
+  const comboTokens = Math.max(0, Number(m.combo_tokens) || 0);
+  const comboIncrement = combo.price - nntOnly.price;
+  const comboEffectivePer100 = comboTokens > 0 ? (comboIncrement / comboTokens) * 100 : 0;
+  const comboMarginDeltaReal = combo.contribReal - nntOnly.contribReal;
+  const comboMarginDeltaStress = combo.contribStress - nntOnly.contribStress;
 
   // Trial unit economics
   const trialPrice = Number(m.trial_price) || 0;
@@ -286,7 +356,6 @@ export function computeMetrics(m) {
   const trialVarStress = trialPanels * aiPanelStress + nntStress * (trialDays / 30) + trialPrice * feeStress;
   const trialProfitReal = trialPrice - trialVarReal;
   const trialProfitStress = trialPrice - trialVarStress;
-  const comboSavings = (aiOnly.price + nntOnly.price) - combo.price;
   const month1UpgradedNet = m.trial_upgrade_credit ? Math.max(0, combo.price - trialPrice) : combo.price;
   const month1UpgradedProfitReal = combo.price - (combo.varReal + trialPanels * aiPanelReal);
 
@@ -301,13 +370,16 @@ export function computeMetrics(m) {
     avgTokensPerPanel,
     tokensForMonthlyPanels,
     combo,
-    aiOnly,
     nntOnly,
+    extraSeat,
     blendedUnit,
     mixSum,
     pnlFor,
     blendedPnl,
-    comboSavings,
+    comboIncrement,
+    comboEffectivePer100,
+    comboMarginDeltaReal,
+    comboMarginDeltaStress,
     trial: {
       price: trialPrice,
       tokens: trialTokens,

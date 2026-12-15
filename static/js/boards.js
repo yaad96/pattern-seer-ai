@@ -337,7 +337,7 @@ export function startBoard(options) {
   function lowCard() {
     const p = overview.prices;
     if (!p) return null;
-    const full = (p.front || 0) + (p.back_picture || 0) + (p.sleeve || 0);
+    const full = typeof p.job_3_panels === 'number' ? p.job_3_panels : (p.front || 0) + (p.back_picture || 0) + (p.sleeve || 0);
     const low = overview.clients.filter((c) => c.has_page && c.balance < full);
     return card('Clients running low', low.length
       ? h('div', { class: 'dash-scroll' }, h('table', { class: 'dash-table' }, h('tbody', null, low.map((c) => h('tr', null,

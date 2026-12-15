@@ -76,7 +76,11 @@ export function initCustomerBoard(root, { client }) {
       return;
     }
     const { packages, number } = data.buy;
-    const full = data.prices ? (data.prices.front || 0) + (data.prices.back_picture || 0) + (data.prices.sleeve || 0) : 0;
+    const full = data.prices
+      ? (typeof data.prices.job_3_panels === 'number'
+        ? data.prices.job_3_panels
+        : (data.prices.front || 0) + (data.prices.back_picture || 0) + (data.prices.sleeve || 0))
+      : 0;
     let chosen = packages[packages.length - 1]; // the largest first: the usual one
     const requestId = newRequestId(); // this dialog's payment: sent again after a lost answer, it is recorded once
     const amount = h('strong', null);

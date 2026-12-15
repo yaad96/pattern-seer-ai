@@ -10,12 +10,17 @@ import { h, fmtInt } from './dom.js';
 
 /** What a token charge is for, by the ledger's item names (also on the client dashboard and the studio Dashboard). */
 export const TOKEN_ITEMS = {
+  job_1_panel: '1 panel',
+  job_2_panels: '2 panels (same job)',
+  job_3_panels: '3 panels (full set)',
   front: 'Front',
   back_picture: 'Back (own picture)',
-  back_same: 'Back (same as front)',
+  back_same: 'Back (copy of front)',
   sleeve: 'Sleeve',
   design: 'Design message',
 };
+
+const AI_PANEL_ITEMS = new Set(['front', 'back_picture', 'sleeve']);
 
 const REFRESH_MS = 30000;
 let client = '';
@@ -70,7 +75,22 @@ export function panelItems(options) {
 }
 
 function priceOf(p, items) {
-  return items.reduce((acc, item) => acc + (p.prices[item] || 0), 0);
+  const prices = p.prices || {};
+  const hasBundle = typeof prices.job_1_panel === 'number' && typeof prices.job_2_panels === 'number' && typeof prices.job_3_panels === 'number';
+  if (!hasBundle) {
+    return items.reduce((acc, item) => acc + (prices[item] || 0), 0);
+  }
+  let aiCount = 0;
+  let other = 0;
+  for (const item of items) {
+    if (AI_PANEL_ITEMS.has(item)) aiCount += 1;
+    else other += prices[item] || 0;
+  }
+  let aiCost = 0;
+  if (aiCount === 1) aiCost = prices.job_1_panel;
+  else if (aiCount === 2) aiCost = prices.job_2_panels;
+  else if (aiCount >= 3) aiCost = prices.job_3_panels + (aiCount - 3) * Math.max(0, prices.job_3_panels - prices.job_2_panels);
+  return aiCost + other;
 }
 
 /** Why a job of `items` can't start ('' when it can): the client's own purse can't cover it. The same words as the
@@ -105,11 +125,14 @@ export function purseChip({ href } = {}) {
     chip.hidden = !p;
     if (!p) return;
     value.textContent = fmtInt(Math.max(0, p.available));
-    const cheapest = Math.min(...Object.values(p.prices).filter((v) => v > 0)); // Infinity when everything is free
-    const low = p.charged && Number.isFinite(cheapest) && p.available < cheapest; // not even one panel or message
+    const tierPrices = typeof p.prices.job_1_panel === 'number'
+      ? [p.prices.job_1_panel, p.prices.job_2_panels, p.prices.job_3_panels]
+      : Object.values(p.prices);
+    const cheapest = Math.min(...tierPrices.filter((v) => v > 0)); // Infinity when everything is free
+    const low = p.charged && Number.isFinite(cheapest) && p.available < cheapest; // not even one panel
     chip.classList.toggle('is-empty', low);
     chip.title = low ? 'Not enough tokens for a new job. Please ask the head admin to add more.'
-      : p.charged ? 'Your tokens. Each panel and each design message uses tokens; a panel that fails is free.'
+      : p.charged ? 'Your tokens. Each panel uses tokens; a panel that fails is free.'
         : 'This client’s tokens. Jobs made with the head admin login are not charged.';
   });
   return chip;

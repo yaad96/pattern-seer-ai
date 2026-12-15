@@ -19,7 +19,7 @@ import { card, startBoard, taka } from './boards.js';
 import { initDashboard, sum } from './dashboard.js';
 import { initHistory } from './history.js';
 import { TOKEN_ITEMS } from './tokens.js';
-import { ITEM_ORDER, pricesParts } from './tokenviews.js';
+import { PRICE_ORDER, pricesParts } from './tokenviews.js';
 import { callout, copyText, field, inputEl, loadingRow, modal, setBusy, toast } from './ui.js';
 
 const SHOW_DESIGN = false; // Text-to-Design hidden for now; set true to re-enable "Continue in chat"
@@ -362,8 +362,9 @@ function renderPrices() {
     return;
   }
   pricesDirty = false;
+  const priceKeys = SHOW_DESIGN ? [...PRICE_ORDER, 'design'] : PRICE_ORDER;
   const inputs = {};
-  const fields = ITEM_ORDER.map((key) => {
+  const fields = priceKeys.map((key) => {
     const inp = inputEl({
       type: 'number', min: '0', max: '100000', step: '1', inputmode: 'numeric',
       value: String(prices[key] ?? 0),
@@ -379,7 +380,7 @@ function renderPrices() {
   form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const next = {};
-    for (const key of ITEM_ORDER) {
+    for (const key of priceKeys) {
       const raw = inputs[key].value.trim();
       const val = Number(raw);
       if (raw === '' || !Number.isInteger(val) || val < 0 || val > 100000) {

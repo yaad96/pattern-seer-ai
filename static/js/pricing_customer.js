@@ -1,6 +1,6 @@
 /* Customer-facing natural-Bangla pricing brochure (/pricing-customer).
-   Loads live numbers from /api/admin/pricing-model and updates in real time
-   whenever any price or setting changes in /pricing-partner. */
+   2-tier machine-locked model (NNT Pro + Complete Studio Combo), zero T2D mentions,
+   5-minute easy setup highlight, and live sync from /pricing-partner. */
 
 import {
   computeMetrics,
@@ -31,14 +31,21 @@ function approxPanels(tokens, avgTk) {
 
 function render(m) {
   const x = computeMetrics(m);
-  const separateTotal = (Number(m.ai_price) || 0) + (Number(m.nnt_price) || 0);
-  const savings = separateTotal - (Number(m.combo_price) || 0);
+  const baseDevices = Math.max(1, Number(m.base_devices) || 2);
+  const trialDevices = Math.max(1, Number(m.trial_devices) || 1);
+  const extraPrice = Number(m.extra_device_price) || 1000;
+  const packQty = Math.max(1, Number(m.extra_device_pack_qty) || 3);
+  const packPrice = Number(m.extra_device_pack_price) || 2500;
+  const packTotalPcs = baseDevices + packQty;
+  const packSavings = Math.max(0, extraPrice * packQty - packPrice);
+  const swapMonths = Math.max(1, Number(m.free_device_swap_months) || 3);
 
+  const comboSets = m.job_3_panels > 0 ? Math.floor(m.combo_tokens / m.job_3_panels) : 0;
   const comboPanels = approxPanels(m.combo_tokens, x.avgTokensPerPanel);
-  const aiPanels = approxPanels(m.ai_tokens, x.avgTokensPerPanel);
   const trialSets = m.job_3_panels > 0 ? Math.floor(m.trial_tokens / m.job_3_panels) : 0;
   const trialPanels = approxPanels(m.trial_tokens, x.avgTokensPerPanel);
-  const month1AfterCredit = Math.max(0, (Number(m.combo_price) || 0) - (Number(m.trial_price) || 0));
+  const month1ComboAfterCredit = Math.max(0, (Number(m.combo_price) || 0) - (Number(m.trial_price) || 0));
+  const month1NntAfterCredit = Math.max(0, (Number(m.nnt_price) || 0) - (Number(m.trial_price) || 0));
 
   const j1 = Number(m.job_1_panel) || 0;
   const j2 = Number(m.job_2_panels) || 0;
@@ -47,27 +54,40 @@ function render(m) {
   const d3 = j1 > 0 ? Math.max(0, (1 - j3 / (3 * j1)) * 100) : 0;
 
   const paygPacks = [
-    { name: 'স্টার্টার টোকেন', tokens: m.payg_starter_tokens, price: m.payg_starter_price },
-    { name: 'গ্রোথ টোকেন', tokens: m.payg_growth_tokens, price: m.payg_growth_price },
-    { name: 'ফ্যাক্টরি টোকেন', tokens: m.payg_factory_tokens, price: m.payg_factory_price },
+    { name: 'স্টার্টার টপ-আপ', tokens: m.payg_starter_tokens, price: m.payg_starter_price },
+    { name: 'গ্রোথ টপ-আপ', tokens: m.payg_growth_tokens, price: m.payg_growth_price },
+    { name: 'ফ্যাক্টরি টপ-আপ', tokens: m.payg_factory_tokens, price: m.payg_factory_price },
   ];
 
   // Hero
   const hero = h('section', { class: 'c-hero' },
-    h('div', { class: 'c-hero-badge' }, 'Design Solutions · Adobe Illustrator প্লাগ-ইন ও ওয়েব অ্যাপ'),
+    h('div', { class: 'c-hero-badge' }, 'Design Solutions · Adobe Illustrator প্লাগ-ইন'),
     h('h1', null, 'জার্সি ডিজাইন থেকে প্রিন্ট-রেডি ফাইল — ২ ঘণ্টার কাজ এখন ২ মিনিটে'),
     h('p', null,
-      'কাস্টমারের দেওয়া যেকোনো ছবি থেকে সরাসরি প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ বানান। '
-      + 'আর টিমের সব প্লেয়ারের নাম-নাম্বার ও সাইজ লেআউট রেডি করুন সরাসরি Adobe Illustrator-এ।'),
+      'টিমের সব প্লেয়ারের নাম-নাম্বার ও সাইজ লেআউট রেডি করুন সরাসরি Adobe Illustrator-এ, '
+      + 'আর কাস্টমারের ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ বানান এক ক্লিকে।'),
     h('div', { class: 'c-trust' },
-      h('span', { class: 'c-trust-chip' }, '✓ এডিটেবল ভেক্টর EPS ও Raster EPS'),
-      h('span', { class: 'c-trust-chip' }, '✓ সরাসরি Illustrator-এ নাম-নাম্বার ও সাইজ লেআউট'),
+      h('span', { class: 'c-trust-chip' }, '✓ ৫ মিনিটেরও কম সময়ে সেটআপ'),
+      h('span', { class: 'c-trust-chip' }, `✓ প্রতিটি প্যাকে ${fmtInt(baseDevices, true)}টি কম্পিউটার সাপোর্ট`),
       h('span', { class: 'c-trust-chip' }, '✓ ফেইলড প্যানেলে কোনো টোকেন কাটে না')));
+
+  // 5-Minute Easy Setup Spotlight (no complicated steps, no separate .exe files)
+  const setupBox = h('section', { class: 'c-setup-box' },
+    h('div', { class: 'c-setup-main' },
+      h('span', { class: 'c-setup-badge' }, 'দ্রুত ও সহজ সেটআপ · কোনো ঝামেলা নেই'),
+      h('h2', null, '৫ মিনিটেরও কম সময়ে সেটআপ — সরাসরি Illustrator-এ কাজ শুরু!'),
+      h('p', null,
+        'অন্যান্য অ্যাপ চালাতে অনেক জটিল ধাপ, আলাদা .exe ফাইল ও কঠিন কনফিগারেশন করতে হয়। '
+        + 'আমাদের Design Solutions প্লাগ-ইন কোনো ঝামেলা ছাড়াই ৫ মিনিটেরও কম সময়ে সরাসরি আপনার Adobe Illustrator-এ সেটআপ হয়ে কাজ শুরু হয়ে যায়।')),
+    h('div', { class: 'c-setup-points' },
+      h('div', { class: 'c-setup-chip' }, '✓ আলাদা .exe ফাইল বা জটিল ধাপ নেই'),
+      h('div', { class: 'c-setup-chip' }, '✓ নিজের ডিজাইনেই সরাসরি স্যাম্পল ও প্রিন্ট ফাইল'),
+      h('div', { class: 'c-setup-chip' }, '✓ ১ ক্লিকে প্যানেল থেকেই নতুন আপডেট')));
 
   // Trial Spotlight
   const trialBox = h('section', { class: 'c-trial' },
     h('div', null,
-      h('span', { class: 'c-trial-tag' }, 'নতুন শপ ও ফ্যাক্টরির জন্য স্পেশাল ট্রায়াল · একবার মাত্র'),
+      h('span', { class: 'c-trial-tag' }, `নতুন শপ ও ফ্যাক্টরির জন্য স্পেশাল ট্রায়াল · একবার মাত্র (${fmtInt(trialDevices, true)}টি কম্পিউটার)`),
       h('h2', null, `আগে নিজের কাজের ওপর যাচাই করে নিন — মাত্র ${fmtTaka(m.trial_price, true)}`),
       h('p', { class: 'c-trial-desc' },
         `পাচ্ছেন ${fmtInt(m.trial_tokens, true)} টোকেন`
@@ -78,12 +98,12 @@ function render(m) {
       h('div', { class: 'c-trial-once' }, `${fmtInt(m.trial_tokens, true)} টোকেন + ${fmtInt(m.trial_days, true)} দিন NNT`)),
     m.trial_upgrade_credit
       ? h('div', { class: 'c-trial-hook' },
-        `★ স্পেশাল বোনাস: ${fmtInt(m.trial_days, true)} দিনের মধ্যে অল-ইন-ওয়ান কম্বো (${fmtTaka(m.combo_price, true)}) নিলে `
-        + `ট্রায়ালের ${fmtTaka(m.trial_price, true)} পুরোটা প্রথম মাসের বিলে অ্যাডজাস্ট হয়ে যাবে — `
-        + `অর্থাৎ প্রথম মাসে দিতে হবে মাত্র ${fmtTaka(month1AfterCredit, true)}!`)
+        `★ স্পেশাল বোনাস: ${fmtInt(m.trial_days, true)} দিনের মধ্যে যেকোনো মাসিক প্যাকে আপগ্রেড করলে `
+        + `ট্রায়ালের ${fmtTaka(m.trial_price, true)} পুরোটা প্রথম মাসের বিলে অ্যাডজাস্ট হয়ে যাবে `
+        + `(নাম-নাম্বার প্রো মাত্র ${fmtTaka(month1NntAfterCredit, true)} অথবা কম্বো মাত্র ${fmtTaka(month1ComboAfterCredit, true)})!`)
       : null);
 
-  // 3 Monthly Plans
+  // 2 Monthly Plans (Tier 1: NNT Pro, Tier 2: Complete Studio Combo)
   const nntCard = h('article', { class: 'c-plan' },
     h('span', { class: 'c-plan-badge' }, 'শুধু নাম-নাম্বার টুল'),
     h('h3', null, 'নাম-নাম্বার প্রো'),
@@ -91,58 +111,63 @@ function render(m) {
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.nnt_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস (ফিক্সড)')),
+    h('div', { class: 'c-plan-device-pill' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
       h('li', null, h('strong', null, 'আনলিমিটেড নাম-নাম্বার ও সাইজ লেআউট'), ' — যত ইচ্ছা টিম অর্ডার'),
-      h('li', null, 'সরাসরি ', h('strong', null, 'Adobe Illustrator প্লাগ-ইন'), ' ও ওয়েব ভার্সন'),
-      h('li', null, `এলোমেলো WhatsApp লিস্ট অটো-রিড (মাসে ${fmtInt(m.nnt_fair_reads, true)} বার পর্যন্ত)`),
-      h('li', null, 'বাংলা ও ইংরেজি নাম্বার, লম্বা নাম অটো-ফিট এবং নিজস্ব সাইজ চার্ট'),
-      h('li', null, '১টি শপ / ডিজাইনার কম্পিউটারের জন্য'),
-      h('li', { class: 'is-off' }, 'প্যাটার্নসিয়ার ও টেক্সট-টু-ডিজাইন এই প্যাকে নেই')));
+      h('li', null, 'সরাসরি ', h('strong', null, 'Adobe Illustrator প্লাগ-ইন'), ' — ৫ মিনিটেই সেটআপ'),
+      h('li', null, `এলোমেলো WhatsApp / Excel লিস্ট অটো-রিড (মাসে ${fmtInt(m.nnt_fair_reads, true)} বার পর্যন্ত)`),
+      h('li', null, 'বাংলা ও ইংরেজি নাম্বার, নিজের ফন্ট/রং/লোগো অটুট রেখেই প্রিন্ট-রেডি AI, EPS ও PDF'),
+      h('li', null, `প্রতি ${fmtInt(swapMonths, true)} মাসে ১ বার ফ্রি কম্পিউটার পরিবর্তনের সুবিধা`),
+      h('li', { class: 'is-off' }, 'প্যাটার্নসিয়ার (ছবি থেকে প্যানেল) এই প্যাকে নেই')));
 
   const comboCard = h('article', { class: 'c-plan is-featured' },
     h('span', { class: 'c-plan-badge' }, '★ সবচেয়ে জনপ্রিয় · বেস্ট ভ্যালু'),
-    h('h3', null, 'অল-ইন-ওয়ান কম্বো'),
-    h('p', { class: 'c-plan-sub' }, 'এক প্যাকেজেই পুরো জার্সি ফ্যাক্টরির ডিজাইন ও প্রোডাকশন সমাধান — সব ৩টি টুল একসাথে।'),
+    h('h3', null, 'কমপ্লিট স্টুডিও কম্বো'),
+    h('p', { class: 'c-plan-sub' }, 'নাম-নাম্বার টুল + প্যাটার্নসিয়ার একসাথে — পুরো জার্সি ফ্যাক্টরির ডিজাইন ও প্রোডাকশন সমাধান।'),
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.combo_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস')),
-    savings > 0
-      ? h('div', { class: 'c-plan-save' }, `আলাদা নিলে ${fmtTaka(separateTotal, true)} — কম্বোতে ${fmtTaka(savings, true)} সাশ্রয়!`)
-      : null,
+    h('div', { class: 'c-plan-device-pill is-accent' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
-      h('li', null, h('strong', null, 'সব ৩টি টুল:'), ' প্যাটার্নসিয়ার + টেক্সট-টু-ডিজাইন + আনলিমিটেড নাম-নাম্বার টুল'),
-      h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} টোকেন / মাস`), ` (প্রায় ${fmtInt(comboPanels, true)}টি প্রিন্ট-রেডি প্যানেল)`),
-      h('li', null, h('strong', null, 'আনলিমিটেড নাম-নাম্বার টুল'), ' — সরাসরি Illustrator প্লাগ-ইনসহ'),
-      h('li', null, h('strong', null, 'নিজস্ব ব্র্যান্ডেড পোর্টাল একদম ফ্রি'), ' (আপনার শপের নাম ও লোগোসহ)'),
+      h('li', null, h('strong', null, 'নাম-নাম্বার প্রো-এর সব সুবিধা'), ' — আনলিমিটেড টিম লেআউট'),
+      h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} প্যাটার্নসিয়ার টোকেন / মাস`),
+        ` (${fmtInt(comboSets, true)}টি ফুল জার্সি সেট বা প্রায় ${fmtInt(comboPanels, true)}টি প্যানেল)`),
+      h('li', null, 'ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ — এডিটেবল ভেক্টর EPS ও Raster EPS'),
+      h('li', null, h('strong', null, 'নিজস্ব ব্র্যান্ডেড কাস্টমার পোর্টাল ফ্রি'), ' (আপনার শপের নাম ও লোগোসহ)'),
       m.combo_rollover > 0
         ? h('li', null, `রিনিউ করলে অব্যবহৃত ${fmtInt(m.combo_rollover, true)} টোকেন পর্যন্ত পরের মাসে যোগ হবে`)
         : null,
       h('li', null, `বাড়তি টোকেন লাগলে স্পেশাল মেম্বার রেট: মাত্র ${fmtTaka(m.combo_extra_per_100, true)} / ১০০ টোকেন`)));
 
-  const aiCard = h('article', { class: 'c-plan' },
-    h('span', { class: 'c-plan-badge' }, 'প্যাটার্নসিয়ার + টেক্সট-টু-ডিজাইন'),
-    h('h3', null, 'ডিজাইন স্টুডিও প্যাক'),
-    h('p', { class: 'c-plan-sub' }, 'কাস্টমারের ছবি থেকে প্রিন্ট-রেডি প্যানেল ও কথা লিখে একদম নতুন জার্সি ডিজাইন বানানোর জন্য।'),
-    h('div', { class: 'c-plan-price' },
-      h('span', { class: 'c-plan-amount' }, fmtTaka(m.ai_price, true)),
-      h('span', { class: 'c-plan-per' }, '/ মাস')),
-    h('ul', { class: 'c-plan-list' },
-      h('li', null, h('strong', null, `${fmtInt(m.ai_tokens, true)} টোকেন / মাস`), ` (প্রায় ${fmtInt(aiPanels, true)}টি প্রিন্ট-রেডি প্যানেল)`),
-      h('li', null, 'ছবি থেকে হাই-কোয়ালিটি ফ্রন্ট, ব্যাক ও স্লিভ (ভেক্টর EPS ও Raster EPS)'),
-      h('li', null, 'টেক্সট-টু-ডিজাইন চ্যাট দিয়ে একদম নতুন কনসেপ্ট তৈরি ও এডিট'),
-      h('li', null, 'Adobe Illustrator প্লাগ-ইন ও ওয়েব অ্যাপ — দুটোই ব্যবহারযোগ্য'),
-      h('li', null, `বাড়তি টোকেন রেট: ${fmtTaka(m.ai_extra_per_100, true)} / ১০০ টোকেন`),
-      h('li', { class: 'is-off' }, 'নাম-নাম্বার টুল এই প্যাকে নেই')));
-
   const plansSection = h('section', null,
     h('div', { class: 'c-sec-head' },
       h('h2', null, 'মাসিক প্যাকেজসমূহ'),
-      h('p', null, 'আপনার ফ্যাক্টরি বা শপের কাজের ধরন অনুযায়ী সেরা প্যাকেজটি বেছে নিন')),
-    h('div', { class: 'c-plans' }, nntCard, comboCard, aiCard));
+      h('p', null, 'মাত্র ২টি সহজ প্ল্যান — আপনার ফ্যাক্টরি বা শপের প্রয়োজন অনুযায়ী বেছে নিন')),
+    h('div', { class: 'c-plans' }, nntCard, comboCard));
 
-  // Per-job multi-panel discount
+  // Extra Computer Seats Box (Policy 2 Add-on)
+  const seatsSection = h('section', { class: 'c-box' },
+    h('h2', null, 'অতিরিক্ত কম্পিউটার যোগ করতে চাইলে'),
+    h('p', { class: 'c-box-sub' },
+      `প্রতিটি মাসিক প্যাকে ${fmtInt(baseDevices, true)}টি নির্ধারিত (লকড) কম্পিউটার থাকছে। আপনার শপে আরও ডিজাইনার পিসি থাকলে সহজেই যোগ করতে পারবেন:`),
+    h('div', { class: 'c-seats-grid' },
+      h('div', { class: 'c-seat-card' },
+        h('div', { class: 'c-seat-title' }, 'অতিরিক্ত ১টি কম্পিউটার'),
+        h('div', { class: 'c-seat-price' }, `+${fmtTaka(extraPrice, true)}`, h('span', null, ' / মাস প্রতি পিসি')),
+        h('div', { class: 'c-seat-desc' }, 'একই অ্যাকাউন্ট ও টোকেন ব্যালেন্সে ৩য়, ৪র্থ বা যেকোনো অতিরিক্ত ডিজাইনার কম্পিউটার যোগ করুন।')),
+      h('div', { class: 'c-seat-card is-highlight' },
+        h('div', { class: 'c-seat-title' }, `ফ্যাক্টরি মাল্টি-পিসি প্যাক (+${fmtInt(packQty, true)}টি পিসি · মোট ${fmtInt(packTotalPcs, true)}টি পিসি)`),
+        h('div', { class: 'c-seat-price' }, `+${fmtTaka(packPrice, true)}`, h('span', null, ' / মাস')),
+        h('div', { class: 'c-seat-desc' },
+          packSavings > 0
+            ? `একসাথে ${fmtInt(packQty, true)}টি অতিরিক্ত কম্পিউটার নিলে মাসে ${fmtTaka(packSavings, true)} সাশ্রয় — বড় প্রিন্ট ফ্যাক্টরির জন্য সেরা!`
+            : `মোট ${fmtInt(packTotalPcs, true)}টি ডিজাইনার কম্পিউটারের জন্য।`))),
+    h('p', { class: 'c-box-foot' },
+      `• কম্পিউটার নষ্ট হলে বা বদলাতে চাইলে প্রতি ${fmtInt(swapMonths, true)} মাসে ১ বার একদম ফ্রি কম্পিউটার পরিবর্তন করে দেওয়া হয়।`));
+
+  // Per-job multi-panel discount (NO Design Message!)
   const jobsSection = h('section', { class: 'c-box' },
-    h('h2', null, 'একসাথে বেশি প্যানেল বানালে টোকেন খরচ আরও কম'),
+    h('h2', null, 'প্যাটার্নসিয়ার: একসাথে বেশি প্যানেল বানালে টোকেন খরচ আরও কম'),
     h('p', { class: 'c-box-sub' }, 'একই জবে একসাথে ২টি বা পুরো ৩টি প্যানেল বানালে স্বয়ংক্রিয়ভাবে ডিসকাউন্ট পাবেন:'),
     h('div', { class: 'c-jobs-grid' },
       h('div', { class: 'c-job-card' },
@@ -160,17 +185,16 @@ function render(m) {
         h('div', { class: 'c-job-desc' }, 'ফ্রন্ট + আলাদা ব্যাক + স্লিভ একসাথে'),
         d3 > 0 ? h('span', { class: 'c-job-badge' }, `${bnRoundPct(d3)} সাশ্রয়`) : null),
       h('div', { class: 'c-job-card is-free' },
-        h('div', { class: 'c-job-title' }, 'ফ্রন্টের কপি / মিরর ব্যাক'),
+        h('div', { class: 'c-job-title' }, 'ব্যাক (ফ্রন্টের কপি)'),
         h('div', { class: 'c-job-tokens' }, 'একদম ফ্রি'),
         h('div', { class: 'c-job-desc' }, 'ব্যাক যদি ফ্রন্টের মতোই হয় — ০ টোকেন!'))),
     h('p', { class: 'c-box-foot' },
-      `• কোনো প্যানেল ফেইল করলে ১ টোকেনও কাটা যাবে না।  `
-      + `• টেক্সট-টু-ডিজাইনে প্রতিটি নতুন ডিজাইন: ${fmtInt(m.job_design_msg, true)} টোকেন।`));
+      '• কোনো প্যানেল ফেইল করলে ১ টোকেনও কাটা যাবে না — শুধুমাত্র সফল প্যানেলের টোকেনই হিসাব হয়।'));
 
-  // PAYG extra packs
+  // PAYG extra packs (for Combo customers needing extra tokens)
   const paygSection = h('section', { class: 'c-box' },
-    h('h2', null, 'মাসিক প্যাক ছাড়া শুধু টোকেন কিনতে চাইলে'),
-    h('p', { class: 'c-box-sub' }, 'যখন যতটুকু কাজ, শুধু ততটুকু টোকেন নিয়ে প্যাটার্নসিয়ার ও টেক্সট-টু-ডিজাইন ব্যবহার করুন (নাম-নাম্বার টুল ছাড়া):'),
+    h('h2', null, 'কম্বো গ্রাহকদের জন্য অতিরিক্ত টোকেন টপ-আপ'),
+    h('p', { class: 'c-box-sub' }, 'মাসের নির্ধারিত টোকেন শেষ হয়ে গেলে যেকোনো সময় বাড়তি টোকেন কিনতে পারবেন (মেয়াদ কখনো শেষ হয় না):'),
     h('div', { class: 'c-payg-grid' }, ...paygPacks.map((pk) => {
       const per100 = pk.tokens > 0 ? Math.round((pk.price / pk.tokens) * 100) : 0;
       const estPanels = approxPanels(pk.tokens, x.avgTokensPerPanel);
@@ -184,14 +208,14 @@ function render(m) {
   // Why switch
   const whySection = h('section', { class: 'c-why-grid' },
     h('div', { class: 'c-why' },
-      h('h3', null, 'কম খরচে ৩ গুণ বেশি অর্ডার ডেলিভারি'),
-      h('p', null, 'একজন জুনিয়র ডিজাইনারের মাসিক বেতনের চার ভাগের এক ভাগেই আপনার টিম দিনে ৩ গুণ বেশি জার্সি রেডি করতে পারবে।')),
+      h('h3', null, '৫ মিনিটেই সহজ সেটআপ'),
+      h('p', null, 'জটিল কোনো ধাপ বা আলাদা .exe ফাইলের ঝামেলা নেই — ১ ক্লিকে ইনস্টল করে নিজের ডিজাইনেই কাজ শুরু করুন।')),
     h('div', { class: 'c-why' },
       h('h3', null, 'নাম-নাম্বার ও সাইজ ভুলের ঝামেলা শেষ'),
       h('p', null, 'হাতে টাইপ করার ভুল কমে যাবে — লম্বা নাম অটো ফিট হয়ে সব সাইজের সঠিক লেআউটে সরাসরি প্রিন্ট ফাইল তৈরি হবে।')),
     h('div', { class: 'c-why' },
-      h('h3', null, 'সরাসরি Adobe Illustrator-এ কাজ'),
-      h('p', null, 'আউটপুট পাবেন এডিটেবল EPS ও PDF-এ — আপনার ডিজাইনার নিজের পছন্দমতো ফন্ট, রং ও লোগো মুহূর্তেই বদলাতে পারবেন।')));
+      h('h3', null, 'সরাসরি Adobe Illustrator-এ এডিটেবল ফাইল'),
+      h('p', null, 'আউটপুট পাবেন AI, EPS ও PDF-এ — আপনার ডিজাইনার নিজের পছন্দমতো ফন্ট, রং ও লোগো মুহূর্তেই বদলাতে পারবেন।')));
 
   // Footer CTA
   const phone = (m.contact_phone || '').trim();
@@ -203,7 +227,7 @@ function render(m) {
       ? h('div', { class: 'c-contact-pill' }, `যোগাযোগ / WhatsApp: ${phone}`)
       : h('div', { class: 'c-contact-pill' }, 'ডেমো ও অ্যাকাউন্টের জন্য ইনবক্স / কল করুন'));
 
-  replace(sheetEl, hero, h('div', { class: 'c-body' }, trialBox, plansSection, jobsSection, paygSection, whySection, footer));
+  replace(sheetEl, hero, h('div', { class: 'c-body' }, setupBox, plansSection, seatsSection, trialBox, jobsSection, paygSection, whySection, footer));
 }
 
 createSyncBus((incoming) => {

@@ -16,6 +16,7 @@ from app.storage import utcnow_iso
 log = logging.getLogger("jersey.pricing_model")
 
 PRICING_MODEL_FILE = "pricing_model.json"
+MODEL_SCHEMA_VERSION = 2
 MAX_FIXED_EXPENSES = 50
 
 DEFAULT_FIXED_EXPENSES: list[dict[str, Any]] = [
@@ -37,27 +38,31 @@ _LEGACY_EXPENSE_MAP: tuple[tuple[str, str, str, str], ...] = (
 )
 
 DEFAULT_PRICING_MODEL: dict[str, Any] = {
-    # Monthly customer-facing plans (BDT)
-    "combo_price": 5000,
-    "combo_tokens": 3500,
+    # 2 Monthly customer-facing plans (BDT) + Policy 2 exact-machine locking
+    "nnt_price": 3500,
+    "nnt_fair_reads": 500,
+    "combo_price": 6500,
+    "combo_tokens": 3000,
     "combo_rollover": 500,
     "combo_extra_per_100": 105,
-    "ai_price": 3800,
-    "ai_tokens": 3500,
-    "ai_extra_per_100": 110,
-    "nnt_price": 2500,
-    "nnt_fair_reads": 500,
-    # Trial offer (new customers, one-time)
+    "base_devices": 2,
+    # Extra locked-computer add-on seats (Policy 2)
+    "extra_device_price": 1000,
+    "extra_device_pack_qty": 3,
+    "extra_device_pack_price": 2500,
+    "free_device_swap_months": 3,
+    "extra_seat_attach_pct": 30,
+    # Trial offer (new customers, one-time, 1 locked computer)
     "trial_price": 500,
     "trial_tokens": 300,
     "trial_days": 5,
+    "trial_devices": 1,
     "trial_upgrade_credit": True,
-    # Per-job multi-panel discount pricing (tokens)
+    # Per-job multi-panel discount pricing (tokens; T2D hidden)
     "job_1_panel": 40,
     "job_2_panels": 70,
     "job_3_panels": 100,
-    "job_design_msg": 60,
-    # Pay-as-you-go / extra token packs
+    # Pay-as-you-go / extra token packs (never expire)
     "payg_starter_tokens": 300,
     "payg_starter_price": 390,
     "payg_growth_tokens": 1250,
@@ -66,8 +71,8 @@ DEFAULT_PRICING_MODEL: dict[str, Any] = {
     "payg_factory_price": 3850,
     # Dynamic fixed monthly expenses (USD, editable, addable & deletable in real time)
     "fixed_expenses": DEFAULT_FIXED_EXPENSES,
-    # Unit-economics & P&L assumptions
-    "panels_per_cust": 100,
+    # Unit-economics & P&L assumptions (2 tiers: Combo + NNT Only)
+    "panels_per_cust": 95,
     "fx_real": 128.0,
     "fx_stress": 150.0,
     "ai_cost_panel_real": 0.082,
@@ -77,30 +82,32 @@ DEFAULT_PRICING_MODEL: dict[str, Any] = {
     "fee_pct_real": 1.0,
     "fee_pct_stress": 1.85,
     "mix_combo_pct": 60,
-    "mix_ai_pct": 20,
-    "mix_nnt_pct": 20,
+    "mix_nnt_pct": 40,
     "partner_split_pct": 50,
     "custom_customers": 20,
     "contact_phone": "",
 }
 
 _INT_BOUNDS: dict[str, tuple[int, int]] = {
+    "nnt_price": (0, 1_000_000),
+    "nnt_fair_reads": (0, 100_000),
     "combo_price": (0, 1_000_000),
     "combo_tokens": (0, 1_000_000),
     "combo_rollover": (0, 1_000_000),
     "combo_extra_per_100": (0, 100_000),
-    "ai_price": (0, 1_000_000),
-    "ai_tokens": (0, 1_000_000),
-    "ai_extra_per_100": (0, 100_000),
-    "nnt_price": (0, 1_000_000),
-    "nnt_fair_reads": (0, 100_000),
+    "base_devices": (1, 20),
+    "extra_device_price": (0, 100_000),
+    "extra_device_pack_qty": (1, 20),
+    "extra_device_pack_price": (0, 500_000),
+    "free_device_swap_months": (1, 24),
+    "extra_seat_attach_pct": (0, 200),
     "trial_price": (0, 100_000),
     "trial_tokens": (0, 100_000),
     "trial_days": (1, 365),
+    "trial_devices": (1, 10),
     "job_1_panel": (0, 10_000),
     "job_2_panels": (0, 10_000),
     "job_3_panels": (0, 10_000),
-    "job_design_msg": (0, 10_000),
     "payg_starter_tokens": (1, 1_000_000),
     "payg_starter_price": (0, 1_000_000),
     "payg_growth_tokens": (1, 1_000_000),
@@ -109,7 +116,6 @@ _INT_BOUNDS: dict[str, tuple[int, int]] = {
     "payg_factory_price": (0, 1_000_000),
     "panels_per_cust": (1, 10_000),
     "mix_combo_pct": (0, 100),
-    "mix_ai_pct": (0, 100),
     "mix_nnt_pct": (0, 100),
     "partner_split_pct": (0, 100),
     "custom_customers": (1, 5000),
@@ -248,8 +254,23 @@ class PricingModelStore:
                 try:
                     raw = json.loads(self._path.read_text(encoding="utf-8"))
                     if isinstance(raw, dict):
+                        version = raw.get("schema_version", 1)
                         values = raw.get("values") if isinstance(raw.get("values"), dict) else raw
-                        merged.update(validate_patch(values, merged["fixed_expenses"]))
+                        if version < MODEL_SCHEMA_VERSION:
+                            # Migrate v1 (3-tier + T2D) cleanly onto v2 (2-tier + device lock) while preserving
+                            # custom fixed_expenses, FX/cost assumptions, and contact_phone.
+                            carry_keys = (
+                                "fixed_expenses", "contact_phone", "fx_real", "fx_stress",
+                                "ai_cost_panel_real", "ai_cost_panel_stress",
+                                "nnt_cost_real_bdt", "nnt_cost_stress_bdt",
+                                "fee_pct_real", "fee_pct_stress", "partner_split_pct", "custom_customers",
+                                "fixed_prod_server_usd", "fixed_domain_usd", "fixed_rd_usd",
+                                "fixed_reservoir_usd", "fixed_illustrator_usd", "fixed_other_usd",
+                            )
+                            carried = {k: values[k] for k in carry_keys if k in values}
+                            merged.update(validate_patch(carried, merged["fixed_expenses"]))
+                        else:
+                            merged.update(validate_patch(values, merged["fixed_expenses"]))
                         if isinstance(raw.get("updated_at"), str):
                             updated_at = raw["updated_at"]
                 except Exception:
@@ -285,7 +306,11 @@ class PricingModelStore:
 
     def _write_locked(self, data: dict[str, Any], updated_at: str) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        payload = json.dumps({"values": data, "updated_at": updated_at}, indent=2, sort_keys=True) + "\n"
+        payload = json.dumps(
+            {"schema_version": MODEL_SCHEMA_VERSION, "values": data, "updated_at": updated_at},
+            indent=2,
+            sort_keys=True,
+        ) + "\n"
         tmp = self._path.with_suffix(".json.tmp")
         with tmp.open("w", encoding="utf-8") as fh:
             fh.write(payload)

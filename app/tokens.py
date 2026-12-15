@@ -37,7 +37,10 @@ log = logging.getLogger(__name__)
 LEDGER = "token_ledger.jsonl"
 PRICES_FILE = "tokens.json"
 PRICES_OVERRIDE = "token_prices.json"
-ITEMS = ("front", "back_picture", "back_same", "sleeve", "design")
+AI_PANEL_ITEMS = frozenset({"front", "back_picture", "sleeve"})
+BUNDLE_ITEMS = ("job_1_panel", "job_2_panels", "job_3_panels")
+LEGACY_ITEMS = ("front", "back_picture", "back_same", "sleeve", "design")
+ITEMS = (*LEGACY_ITEMS, *BUNDLE_ITEMS)
 MAX_PRICE = 100_000
 MAX_CHANGE = 10_000_000  # one top-up or correction
 MAX_TAKA = 10_000_000  # what one top-up records as paid, in whole taka
@@ -50,12 +53,46 @@ class Prices:
     back_same: int  # a back that is the front mirrored or copied
     sleeve: int
     design: int  # one Design message (text-to-image)
+    job_1_panel: int = 40  # 1 AI panel in a job (Front, Back own picture, or Sleeve)
+    job_2_panels: int = 70  # 2 AI panels in the same job (discounted)
+    job_3_panels: int = 100  # 3 AI panels in the same job (full set, discounted)
 
     def of(self, item: str) -> int:
         return int(getattr(self, item))
 
+    def ai_bundle_total(self, count: int) -> int:
+        """Total tokens for `count` AI-generated panels in a single job under the multi-panel discount."""
+        if count <= 0:
+            return 0
+        if count == 1:
+            return self.job_1_panel
+        if count == 2:
+            return self.job_2_panels
+        extra_step = max(0, self.job_3_panels - self.job_2_panels)
+        return self.job_3_panels + (count - 3) * extra_step
+
+    def cost_of(self, items: list[str], *, prior_ai_panels: int = 0) -> int:
+        """Total tokens needed for `items`, applying count-based multi-panel bundle pricing for AI panels
+        and exact per-item pricing for non-AI items (`back_same`, `design`)."""
+        ai_count = sum(1 for item in items if item in AI_PANEL_ITEMS)
+        ai_cost = max(0, self.ai_bundle_total(prior_ai_panels + ai_count) - self.ai_bundle_total(prior_ai_panels))
+        other_cost = sum(self.of(item) for item in items if item not in AI_PANEL_ITEMS)
+        return ai_cost + other_cost
+
     def as_dict(self) -> dict[str, int]:
         return {item: self.of(item) for item in ITEMS}
+
+
+def _fill_bundle_defaults(values: dict[str, int]) -> dict[str, int]:
+    """Ensure bundle tier fields and legacy per-panel fields stay populated and coherent."""
+    out = dict(values)
+    if "job_1_panel" not in out:
+        out["job_1_panel"] = out["front"]
+    if "job_2_panels" not in out:
+        out["job_2_panels"] = min(MAX_PRICE, out["front"] + out["back_picture"])
+    if "job_3_panels" not in out:
+        out["job_3_panels"] = min(MAX_PRICE, out["front"] + out["back_picture"] + out["sleeve"])
+    return out
 
 
 def load_prices(folder: Path) -> Prices | None:
@@ -66,10 +103,13 @@ def load_prices(folder: Path) -> Prices | None:
         if not path.is_file():
             return None
         raw = json.loads(path.read_text(encoding="utf-8-sig"))["prices"]
-        values = {item: raw[item] for item in ITEMS}
+        values = {item: raw[item] for item in LEGACY_ITEMS}
+        for item in BUNDLE_ITEMS:
+            if item in raw:
+                values[item] = raw[item]
         if not all(isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= MAX_PRICE for v in values.values()):
             raise ValueError(f"every price must be a whole number from 0 to {MAX_PRICE}")
-        return Prices(**values)
+        return Prices(**_fill_bundle_defaults(values))
     except Exception as exc:
         log.error("tokens are off: %s can't be used (%s: %s)", path, type(exc).__name__, exc)
         return None
@@ -145,12 +185,17 @@ class TokenBook:
             if not isinstance(table, dict):
                 raise ValueError("missing prices object")
             merged = self._base_prices.as_dict()
+            has_bundle = any(item in table for item in BUNDLE_ITEMS)
             for item in ITEMS:
                 if item in table:
                     value = table[item]
                     if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_PRICE:
                         raise ValueError(f"invalid price for {item}")
                     merged[item] = value
+            if not has_bundle:
+                merged["job_1_panel"] = merged["front"]
+                merged["job_2_panels"] = min(MAX_PRICE, merged["front"] + merged["back_picture"])
+                merged["job_3_panels"] = min(MAX_PRICE, merged["front"] + merged["back_picture"] + merged["sleeve"])
             self.prices = Prices(**merged)
             self.prices_updated_at = raw.get("updated_at") if isinstance(raw.get("updated_at"), str) else None
         except FileNotFoundError:
@@ -172,6 +217,17 @@ class TokenBook:
             if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value <= MAX_PRICE:
                 raise ValueError(f"Every price must be a whole number from 0 to {MAX_PRICE}.")
             merged[item] = value
+        # Keep bundle tiers and legacy per-panel fields aligned when only one group is submitted.
+        has_bundle = any(item in updates for item in BUNDLE_ITEMS)
+        has_legacy_panel = any(item in updates for item in ("front", "back_picture", "sleeve"))
+        if has_bundle and not has_legacy_panel:
+            merged["front"] = merged["job_1_panel"]
+            merged["back_picture"] = max(0, merged["job_2_panels"] - merged["job_1_panel"])
+            merged["sleeve"] = max(0, merged["job_3_panels"] - merged["job_2_panels"])
+        elif has_legacy_panel and not has_bundle:
+            merged["job_1_panel"] = merged["front"]
+            merged["job_2_panels"] = min(MAX_PRICE, merged["front"] + merged["back_picture"])
+            merged["job_3_panels"] = min(MAX_PRICE, merged["front"] + merged["back_picture"] + merged["sleeve"])
         now = utcnow_iso()
         payload = {"prices": merged, "updated_at": now, "updated_by": by}
         self.prices_path.parent.mkdir(parents=True, exist_ok=True)
@@ -206,6 +262,10 @@ class TokenBook:
     def job_charges(self, job_id: str) -> list[dict]:
         """The charges a job's images made to its client's purse, oldest first ([] for a job that cost no tokens)."""
         return list(self._by_job.get(job_id, ()))
+
+    def charged_ai_panels(self, job_id: str) -> int:
+        """How many AI-generated panels of `job_id` have already been charged (for marginal bundle pricing on retries)."""
+        return sum(1 for e in self._by_job.get(job_id, ()) if e.get("item") in AI_PANEL_ITEMS)
 
     def _read(self) -> list[dict]:
         try:  # a byte cut mid-character (a crash) spoils only its own line, never the file
@@ -278,6 +338,7 @@ class TokenBook:
         if not self.enabled or not getattr(job, "client", None):
             return []
         chargeable = set(getattr(job, "charge_variants", None) or [])
+        paid_ai = self.charged_ai_panels(job.id)
         charged = []
         for variant in job.variants:
             if (variant.status != "succeeded" or variant.index not in chargeable
@@ -286,7 +347,11 @@ class TokenBook:
             item = item_of(job, variant)
             if item is None:
                 continue
-            price = self.prices.of(item)
+            if item in AI_PANEL_ITEMS:
+                price = max(0, self.prices.ai_bundle_total(paid_ai + 1) - self.prices.ai_bundle_total(paid_ai))
+                paid_ai += 1
+            else:
+                price = self.prices.of(item)
             charged.append(self._append({"type": "charge", "client": job.client, "tokens": -price, "job_id": job.id,
                                          "variant": variant.index, "item": item, "price": price}))
         return charged

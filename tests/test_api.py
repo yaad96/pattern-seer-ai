@@ -487,12 +487,18 @@ def test_token_prices_editable_and_persisted(tmp_path):
         assert admin.post("/api/tokens/prices", json={"front": True, "back_picture": 30, "back_same": 0, "sleeve": 30}).status_code == 422
         assert admin.post("/api/tokens/prices", json={"front": 12.5, "back_picture": 30, "back_same": 0, "sleeve": 30}).status_code == 422
 
-        # Save PatternSeer panel prices (keeping design untouched when omitted).
-        saved = admin.post("/api/tokens/prices", json={"front": 55, "back_picture": 35, "back_same": 5, "sleeve": 25})
+        # Save count-based multi-panel bundle prices (keeping design untouched and syncing legacy per-panel fields).
+        saved = admin.post(
+            "/api/tokens/prices",
+            json={"job_1_panel": 45, "job_2_panels": 80, "job_3_panels": 110, "back_same": 5},
+        )
         assert saved.status_code == 200, saved.text
         body = saved.json()
         assert body["enabled"] is True and body["updated_at"]
-        assert body["prices"] == {"front": 55, "back_picture": 35, "back_same": 5, "sleeve": 25, "design": 75}
+        assert body["prices"] == {
+            "front": 45, "back_picture": 35, "back_same": 5, "sleeve": 30, "design": 75,
+            "job_1_panel": 45, "job_2_panels": 80, "job_3_panels": 110,
+        }
 
         # Immediate reflection in admin usage and partner/supreme client overview.
         usage = admin.get("/api/admin/usage").json()
@@ -501,41 +507,86 @@ def test_token_prices_editable_and_persisted(tmp_path):
         clients_overview = admin.get("/api/tokens/clients").json()
         assert clients_overview["prices"] == body["prices"]
 
-        # Saving all 5 prices including design works too.
-        saved2 = admin.post("/api/tokens/prices", json={"front": 60, "back_picture": 40, "back_same": 0, "sleeve": 20, "design": 80})
+        # Saving legacy panel prices also derives coherent bundle tiers (40 / 70 / 100).
+        saved2 = admin.post("/api/tokens/prices", json={"front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 80})
         assert saved2.status_code == 200
-        assert saved2.json()["prices"] == {"front": 60, "back_picture": 40, "back_same": 0, "sleeve": 20, "design": 80}
+        assert saved2.json()["prices"] == {
+            "front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 80,
+            "job_1_panel": 40, "job_2_panels": 70, "job_3_panels": 100,
+        }
 
-    # Persists in <output_dir>/token_prices.json across restarts and governs new charges.
+    # Persists in <output_dir>/token_prices.json across restarts and governs count-based bundle charges.
     override_file = settings.output_dir / tokens.PRICES_OVERRIDE
     assert override_file.is_file()
     with TestClient(create_app(settings)) as restarted:
         assert restarted.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
         assert restarted.get("/api/tokens/clients").json()["prices"] == {
-            "front": 60, "back_picture": 40, "back_same": 0, "sleeve": 20, "design": 80,
+            "front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 80,
+            "job_1_panel": 40, "job_2_panels": 70, "job_3_panels": 100,
         }
 
     from types import SimpleNamespace
     book = tokens.TokenBook(settings.output_dir, tokens.load_prices(assets))
-    book.add("acme", 200, "opening", "studio")
-    fake_job = SimpleNamespace(
-        id="20261213-000000-abcdef",
+    book.add("acme", 400, "opening", "studio")
+
+    # 1 AI panel (Back own picture alone) = 40 (not 30)
+    assert book.prices.cost_of(["back_picture"]) == 40
+    back_only = SimpleNamespace(
+        id="20261215-000001-aaaaaa",
         kind="recreate",
         client="acme",
-        charge_variants=[1, 2],
-        options={"panels": ["front", "sleeve"]},
+        charge_variants=[1],
+        options={"panels": ["back"], "back": "image"},
+        variants=[SimpleNamespace(index=1, panel="back", source="image", status="succeeded")],
+    )
+    assert [c["tokens"] for c in book.settle(back_only)] == [-40]
+    assert book.balance("acme") == 360
+
+    # 2 AI panels + free Back copy (Front + Back copy + Sleeve) = 70 (40 + 0 + 30)
+    assert book.prices.cost_of(["front", "back_same", "sleeve"]) == 70
+    two_plus_copy = SimpleNamespace(
+        id="20261215-000002-bbbbbb",
+        kind="recreate",
+        client="acme",
+        charge_variants=[1, 2, 3],
+        options={"panels": ["front", "back", "sleeve"], "back": "mirror"},
         variants=[
             SimpleNamespace(index=1, panel="front", source=None, status="succeeded"),
-            SimpleNamespace(index=2, panel="sleeve", source=None, status="succeeded"),
+            SimpleNamespace(index=2, panel="back", source="mirror", status="succeeded"),
+            SimpleNamespace(index=3, panel="sleeve", source=None, status="succeeded"),
         ],
     )
-    charges = book.settle(fake_job)
-    assert [c["tokens"] for c in charges] == [-60, -20]
-    assert book.balance("acme") == 120
+    assert [c["tokens"] for c in book.settle(two_plus_copy)] == [-40, 0, -30]
+    assert book.balance("acme") == 290
+
+    # 3 AI panels: partial failure (2 succeeded = 70), then retry of 3rd panel charges marginal 30 -> total 100
+    assert book.prices.cost_of(["front", "back_picture", "sleeve"]) == 100
+    full_job = SimpleNamespace(
+        id="20261215-000003-cccccc",
+        kind="recreate",
+        client="acme",
+        charge_variants=[1, 2, 3],
+        options={"panels": ["front", "back", "sleeve"], "back": "image"},
+        variants=[
+            SimpleNamespace(index=1, panel="front", source=None, status="succeeded"),
+            SimpleNamespace(index=2, panel="back", source="image", status="succeeded"),
+            SimpleNamespace(index=3, panel="sleeve", source=None, status="failed"),
+        ],
+    )
+    assert [c["tokens"] for c in book.settle(full_job)] == [-40, -30]
+    assert book.charged_ai_panels(full_job.id) == 2
+    assert book.prices.cost_of(["sleeve"], prior_ai_panels=2) == 30
+    full_job.variants[2].status = "succeeded"
+    assert [c["tokens"] for c in book.settle(full_job)] == [-30]
+    assert book.balance("acme") == 190
+
     # Corrupted override file safely falls back to client_assets/tokens.json without crashing.
     override_file.write_text("{bad json", encoding="utf-8")
     fallback = tokens.TokenBook(settings.output_dir, tokens.load_prices(assets))
-    assert fallback.prices.as_dict() == {"front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 75}
+    assert fallback.prices.as_dict() == {
+        "front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 75,
+        "job_1_panel": 40, "job_2_panels": 70, "job_3_panels": 100,
+    }
 
 
 def test_pricing_pages_and_model_studio_only(tmp_path):
@@ -606,7 +657,11 @@ def test_pricing_pages_and_model_studio_only(tmp_path):
         initial = admin.get("/api/admin/pricing-model")
         assert initial.status_code == 200
         d = initial.json()
-        assert d["nnt_price"] == 2500 and d["combo_price"] == 5000 and d["trial_price"] == 500
+        assert d["nnt_price"] == 3500 and d["combo_price"] == 6500 and d["combo_tokens"] == 3000
+        assert d["base_devices"] == 2 and d["extra_device_price"] == 1000
+        assert d["extra_device_pack_qty"] == 3 and d["extra_device_pack_price"] == 2500
+        assert d["free_device_swap_months"] == 3 and d["trial_price"] == 500 and d["trial_devices"] == 1
+        assert d["mix_combo_pct"] == 60 and d["mix_nnt_pct"] == 40
         assert d["trial_upgrade_credit"] is True
         by_id = {row["id"]: row for row in d["fixed_expenses"]}
         assert by_id["rd"]["usd"] == 50.0 and by_id["reservoir"]["usd"] == 25.0 and by_id["illustrator"]["usd"] == 30.0
@@ -614,34 +669,61 @@ def test_pricing_pages_and_model_studio_only(tmp_path):
 
         # Reject invalid values cleanly
         assert admin.put("/api/admin/pricing-model", json={"combo_price": -100}).status_code == 422
+        assert admin.put("/api/admin/pricing-model", json={"base_devices": 0}).status_code == 422
         assert admin.put("/api/admin/pricing-model", json={"trial_upgrade_credit": "yes"}).status_code == 422
         assert admin.put("/api/admin/pricing-model", json={"fixed_expenses": "bad"}).status_code == 422
         assert admin.put("/api/admin/pricing-model", json={"fixed_expenses": [{"name": "Ads", "usd": -5}]}).status_code == 422
 
-        # Save edits including deleting a fixed expense and adding a custom one
+        # Save edits including extra device seat pricing, deleting a fixed expense, and adding a custom one
         custom_expenses = [row for row in d["fixed_expenses"] if row["id"] != "reservoir"]
         custom_expenses.append({"id": "ads", "name": "Facebook Ads", "hint": "Monthly promo", "usd": 40.0})
         saved = admin.put(
             "/api/admin/pricing-model",
-            json={"combo_price": 5500, "nnt_price": 2700, "fixed_expenses": custom_expenses, "trial_upgrade_credit": False},
+            json={
+                "combo_price": 6800,
+                "nnt_price": 3700,
+                "extra_device_price": 1200,
+                "fixed_expenses": custom_expenses,
+                "trial_upgrade_credit": False,
+            },
         )
         assert saved.status_code == 200
         sb = saved.json()
-        assert sb["combo_price"] == 5500 and sb["nnt_price"] == 2700 and sb["trial_upgrade_credit"] is False and sb["updated_at"]
+        assert sb["combo_price"] == 6800 and sb["nnt_price"] == 3700 and sb["extra_device_price"] == 1200
+        assert sb["trial_upgrade_credit"] is False and sb["updated_at"]
         assert [r["id"] for r in sb["fixed_expenses"]] == ["prod_server", "domain", "rd", "illustrator", "other", "ads"]
         assert round(sum(r["usd"] for r in sb["fixed_expenses"]), 2) == 130.5
 
     # Persists across app restarts in outputs/pricing_model.json
-    assert (settings.output_dir / PRICING_MODEL_FILE).is_file()
+    model_file = settings.output_dir / PRICING_MODEL_FILE
+    assert model_file.is_file()
     with TestClient(create_app(settings)) as restarted:
         assert restarted.post("/login", data={"username": "studio", "password": "pw", "next": "/supreme-dashboard"}).status_code == 200
         reloaded = restarted.get("/api/admin/pricing-model").json()
-        assert reloaded["combo_price"] == 5500 and reloaded["trial_upgrade_credit"] is False
+        assert reloaded["combo_price"] == 6800 and reloaded["extra_device_price"] == 1200 and reloaded["trial_upgrade_credit"] is False
         assert [r["id"] for r in reloaded["fixed_expenses"]] == ["prod_server", "domain", "rd", "illustrator", "other", "ads"]
 
         reset = restarted.post("/api/admin/pricing-model/reset")
         assert reset.status_code == 200
         rb = reset.json()
         assert rb["combo_price"] == DEFAULT_PRICING_MODEL["combo_price"]
+        assert rb["nnt_price"] == DEFAULT_PRICING_MODEL["nnt_price"]
         assert len(rb["fixed_expenses"]) == 6 and rb["trial_upgrade_credit"] is True
+
+    # v1 saved pricing_model.json migrates cleanly to v2 defaults while keeping custom fixed_expenses & contact_phone.
+    from app.pricing_model import PricingModelStore
+    model_file.write_text(json.dumps({
+        "values": {
+            "nnt_price": 2500,
+            "combo_price": 4500,
+            "ai_price": 3500,
+            "contact_phone": "01700000000",
+            "fixed_expenses": [{"id": "rd", "name": "R&D", "hint": "", "usd": 121.0}],
+        },
+        "updated_at": "2026-12-14T00:00:00Z",
+    }), encoding="utf-8")
+    migrated = PricingModelStore(settings.output_dir).get()
+    assert migrated["nnt_price"] == 3500 and migrated["combo_price"] == 6500 and migrated["combo_tokens"] == 3000
+    assert migrated["extra_device_price"] == 1000 and migrated["contact_phone"] == "01700000000"
+    assert migrated["fixed_expenses"] == [{"id": "rd", "name": "R&D", "hint": "", "usd": 121.0}]
 
