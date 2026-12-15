@@ -16,13 +16,15 @@ from urllib.parse import quote
 from starlette.types import ASGIApp, Receive, Scope, Send
 
 from app.config import Settings
+from app.devices import DEVICE_ID_RE, DeviceBook
 from app.site_switch import CLOSED_DETAIL, CLOSED_STATUS, SiteSwitch
 from app.sync import PATH as SYNC_PATH
 from app.sync import token_ok
 
 SESSION_COOKIE = "jhs_session"
+DEVICE_HEADER = b"x-ps-device"
 SESSION_DAYS = 30
-PUBLIC_PATHS = frozenset({"/api/health", "/login", "/logout"})
+PUBLIC_PATHS = frozenset({"/api/health", "/login", "/logout", "/api/plugin/login"})
 API_PREFIXES = ("/api/", "/files/")
 # While the site is closed (the dashboard's switch), these still answer everyone: the login page, so the studio login
 # can always get in (a demo sign-in is refused there), signing out, and the health check. (The Mac's report, a POST to
@@ -68,38 +70,75 @@ def _session_key(settings: Settings, role: str = "full", login: ClientLogin | No
     return hashlib.sha256(material.encode()).digest()
 
 
-def make_session(settings: Settings, role: str = "full", login: ClientLogin | None = None) -> str:
-    """A session token for the studio login, the demo login, or (with `login`) a client login."""
-    payload = f"{int(time.time()) + SESSION_DAYS * 86400}"
+def make_session(settings: Settings, role: str = "full", login: ClientLogin | None = None,
+                 device_id: str = "") -> str:
+    """A session token for the studio login, the demo login, or (with `login`) a client login.
+    When `device_id` is given (Illustrator plug-in), the token is cryptographically bound to that computer."""
+    expires = str(int(time.time()) + SESSION_DAYS * 86400)
+    if device_id:
+        clean_dev = device_id.strip().lower()
+        if not DEVICE_ID_RE.fullmatch(clean_dev):
+            raise ValueError("invalid device_id for session token")
+        payload = f"{expires}.{clean_dev}"
+    else:
+        payload = expires
     signature = hmac.new(_session_key(settings, role, login), payload.encode(), hashlib.sha256).hexdigest()
     return f"{payload}.{signature}"
 
 
-def _signed(settings: Settings, token: str, role: str, login: ClientLogin | None = None) -> bool:
-    expires, _, signature = token.partition(".")
+def _signed_device(settings: Settings, token: str, role: str, login: ClientLogin | None = None) -> tuple[bool, str]:
+    parts = token.split(".")
+    if len(parts) == 2:
+        expires, signature = parts
+        device_id = ""
+        payload = expires
+    elif len(parts) == 3:
+        expires, device_id, signature = parts
+        if not DEVICE_ID_RE.fullmatch(device_id):
+            return False, ""
+        payload = f"{expires}.{device_id}"
+    else:
+        return False, ""
     if not expires.isdigit() or int(expires) < time.time():
-        return False
-    expected = hmac.new(_session_key(settings, role, login), expires.encode(), hashlib.sha256).hexdigest()
-    return hmac.compare_digest(signature, expected)
+        return False, ""
+    expected = hmac.new(_session_key(settings, role, login), payload.encode(), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(signature, expected):
+        return False, ""
+    return True, device_id
+
+
+def _signed(settings: Settings, token: str, role: str, login: ClientLogin | None = None) -> bool:
+    return _signed_device(settings, token, role, login)[0]
 
 
 def valid_session(settings: Settings, token: str) -> bool:
     return _signed(settings, token, "full")
 
 
+def session_info(settings: Settings, token: str, logins: tuple[ClientLogin, ...] = ()) -> tuple[str | None, str]:
+    """Return `(role, device_id)` for a session cookie. `device_id` is empty for browser/web sessions."""
+    ok, device_id = _signed_device(settings, token, "full")
+    if ok:
+        return "full", device_id
+    if settings.demo_password:
+        ok, device_id = _signed_device(settings, token, "demo")
+        if ok:
+            return "demo", device_id
+    if settings.partner_password:
+        ok, device_id = _signed_device(settings, token, "partner")
+        if ok:
+            return "partner", device_id
+    for login in logins:
+        ok, device_id = _signed_device(settings, token, "client", login)
+        if ok:
+            return CLIENT_ROLE + login.slug, device_id
+    return None, ""
+
+
 def session_role(settings: Settings, token: str, logins: tuple[ClientLogin, ...] = ()) -> str | None:
     """'full' (the studio login), 'demo' (the demo login: /customerep only), 'partner' (the Partner dashboard only),
     'client:<slug>' (a client login: its own page only) or None (not signed in)."""
-    if _signed(settings, token, "full"):
-        return "full"
-    if settings.demo_password and _signed(settings, token, "demo"):
-        return "demo"
-    if settings.partner_password and _signed(settings, token, "partner"):
-        return "partner"
-    for login in logins:
-        if _signed(settings, token, "client", login):
-            return CLIENT_ROLE + login.slug
-    return None
+    return session_info(settings, token, logins)[0]
 
 
 def check_credentials(settings: Settings, username: str, password: str) -> bool:
@@ -170,6 +209,28 @@ def _allows(routes: tuple, method: str, path: str) -> bool:
     return any(method == m and pattern.fullmatch(path) for m, pattern in routes)
 
 
+# Workspace/creation routes that require a registered, device-bound Illustrator plug-in session for client:<slug>
+# logins (Policy 2). Customer web portal routes (/client_<slug>, /api/tokens/*, /api/pay/requests, /api/plugin/*,
+# History reads/downloads) stay unlocked so customers can buy tokens and download files or plug-in updates anywhere.
+DEVICE_LOCKED_CLIENT_ROUTES = (
+    ("POST", re.compile(r"/api/recreate")),
+    ("POST", re.compile(r"/api/design")),
+    ("POST", re.compile(r"/api/jobs/[^/]+/variants/\d+/retry")),
+    ("GET", re.compile(r"/api/naam/config")),
+    ("GET", re.compile(r"/api/naam/jobs")),
+    ("GET", re.compile(r"/api/naam/orders")),
+    ("GET", re.compile(r"/api/naam/orders/[^/]+")),
+    ("GET", re.compile(r"/api/naam/uploads/.+")),
+    ("POST", re.compile(r"/api/naam/.+")),
+    ("DELETE", re.compile(r"/api/naam/.+")),
+)
+
+
+def client_requires_device(method: str, path: str) -> bool:
+    """Whether a client:<slug> call to `method` `path` requires a registered plug-in device session."""
+    return _allows(DEVICE_LOCKED_CLIENT_ROUTES, method, path)
+
+
 def demo_allows(method: str, path: str) -> bool:
     return _allows(DEMO_ROUTES, method, path)
 
@@ -206,6 +267,10 @@ PARTNER_ROUTES = (
     ("GET", re.compile(r"/api/naam/history")),
     ("GET", re.compile(r"/api/naam/readings/[^/]+")),
     ("GET", re.compile(r"/api/naam/orders/[^/]+/files/[^/]+")),
+    # Policy 2 device management: partner can remove individual devices or reset all devices for a client
+    # (changing a client's max device limit stays head-admin only).
+    ("DELETE", re.compile(r"/api/devices/[a-z0-9_-]+/[0-9a-f]{16,64}")),
+    ("POST", re.compile(r"/api/devices/[a-z0-9_-]+/reset")),
 )
 
 
@@ -224,17 +289,26 @@ def _session_cookie(scope: Scope) -> str:
     return ""
 
 
+def _header(scope: Scope, target: bytes) -> str:
+    for name, value in scope.get("headers", []):
+        if name == target:
+            return value.decode("latin-1").strip()
+    return ""
+
+
 class SecurityMiddleware:
-    """Pure-ASGI middleware: login required when APP_PASSWORD is set, plus security headers."""
+    """Pure-ASGI middleware: login required when APP_PASSWORD is set, Policy 2 device lock, and security headers."""
 
     def __init__(self, app: ASGIApp, settings: Settings, site: SiteSwitch | None = None,
-                 logins: tuple[ClientLogin, ...] | dict[str, ClientLogin] = ()) -> None:
+                 logins: tuple[ClientLogin, ...] | dict[str, ClientLogin] = (),
+                 devices: DeviceBook | None = None) -> None:
         self.app = app
         self.settings = settings
         self.site = site  # the dashboard's open/closed switch (None: always open)
         # The client pages' own logins (app/clients.py): a tuple, or the app's own dict (slug -> login), which is
         # read at every request, so a customer made on a dashboard (app/customers.py) can sign in at once.
         self._logins = logins
+        self.devices = devices
         self._routes: dict[str, tuple] = {}
 
     @property
@@ -270,26 +344,62 @@ class SecurityMiddleware:
 
             await self.app(scope, receive, send_sync)
             return
-        role = session_role(self.settings, _session_cookie(scope), self.logins) if self.settings.app_password else "full"
+        if self.settings.app_password:
+            role, device_id = session_info(self.settings, _session_cookie(scope), self.logins)
+        else:
+            role, device_id = "full", ""
         scope["jhs_role"] = role  # the routes limit the demo login and the client logins to their own jobs
+        scope["jhs_device"] = device_id
         if self.site is not None and self.site.closed and role != "full" and path not in OPEN_WHEN_CLOSED:
             await self._send_closed(send, path)
             return
         blocked = None
         if self.settings.app_password and path not in PUBLIC_PATHS:
+            method = scope.get("method", "GET")
             if role is None:
-                blocked = (401, "Login required.", f"/login?next={quote(path, safe='')}")
-            elif role == "demo" and not demo_allows(scope.get("method", "GET"), path):
-                blocked = (403, "The demo login can only use the demo page.", "/customerep")
-            elif role == "partner" and not partner_allows(scope.get("method", "GET"), path):
-                blocked = (403, "This login can only use the partner dashboard.", PARTNER_PAGE)
-            elif (client := client_of(role)) is not None and not _allows(
-                    self._client_routes(client), scope.get("method", "GET"), path):
-                blocked = (403, "This login can only use its own page.", f"/client_{client}")
+                blocked = (401, "Login required.", f"/login?next={quote(path, safe='')}", None)
+            elif role == "demo" and not demo_allows(method, path):
+                blocked = (403, "The demo login can only use the demo page.", "/customerep", None)
+            elif role == "partner" and not partner_allows(method, path):
+                blocked = (403, "This login can only use the partner dashboard.", PARTNER_PAGE, None)
+            elif (client := client_of(role)) is not None:
+                if not _allows(self._client_routes(client), method, path):
+                    blocked = (403, "This login can only use its own page.", f"/client_{client}", None)
+                elif self.devices is not None:
+                    req_device = _header(scope, DEVICE_HEADER).lower()
+                    if device_id:
+                        if not self.devices.is_registered(client, device_id):
+                            blocked = (
+                                401,
+                                "This computer has been removed from your account. Sign in again or contact support.",
+                                f"/login?next={quote(path, safe='')}",
+                                "device_revoked",
+                            )
+                        elif (req_device and req_device != device_id) or (
+                            client_requires_device(method, path) and req_device != device_id
+                        ):
+                            blocked = (
+                                401,
+                                "This session belongs to another computer. Please sign in again.",
+                                f"/login?next={quote(path, safe='')}",
+                                "device_mismatch",
+                            )
+                        else:
+                            self.devices.touch(client, device_id)
+                    elif client_requires_device(method, path):
+                        blocked = (
+                            403,
+                            "This account requires the latest Design Solutions plug-in with device registration. Please update the plug-in and sign in again.",
+                            f"/client_{client}",
+                            "device_required",
+                        )
         if blocked:
-            code, detail, target = blocked
+            code, detail, target, err_code = blocked
             if path.startswith(API_PREFIXES):
-                status, body = code, json.dumps({"detail": detail}).encode()
+                payload_obj: dict[str, str] = {"detail": detail}
+                if err_code:
+                    payload_obj["code"] = err_code
+                status, body = code, json.dumps(payload_obj).encode()
                 headers = [(b"content-type", b"application/json")]
             else:
                 status, body = 303, b""

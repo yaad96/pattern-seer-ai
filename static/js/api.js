@@ -337,6 +337,31 @@ export const api = {
     return request('POST', `/api/clients/${seg(slug)}`, { json: changes });
   },
 
+  /** GET /api/devices/settings -> {default_max_devices, min, max, updated_at} (head admin only). */
+  deviceSettings() {
+    return request('GET', '/api/devices/settings');
+  },
+
+  /** POST /api/devices/settings {default_max_devices} -> {ok, default_max_devices, min, max, updated_at} (head admin only). */
+  saveDeviceSettings(defaultMaxDevices) {
+    return request('POST', '/api/devices/settings', { json: { default_max_devices: defaultMaxDevices } });
+  },
+
+  /** DELETE /api/devices/{slug}/{deviceId} -> {ok, removed, devices}: remove one registered computer (head admin and partner). */
+  removeClientDevice(slug, deviceId) {
+    return request('DELETE', `/api/devices/${seg(slug)}/${seg(deviceId)}`);
+  },
+
+  /** POST /api/devices/{slug}/reset -> {ok, removed_count, devices}: clear all registered computers (head admin and partner). */
+  resetClientDevices(slug) {
+    return request('POST', `/api/devices/${seg(slug)}/reset`);
+  },
+
+  /** POST /api/devices/{slug}/limit {max_devices} -> {ok, devices}: set max registered computers (head admin only). */
+  setClientDeviceLimit(slug, maxDevices) {
+    return request('POST', `/api/devices/${seg(slug)}/limit`, { json: { max_devices: maxDevices } });
+  },
+
   /** GET /api/admin/sheet-script -> {script, version}: the Apps Script for the Google Sheet, with this machine's
    * secret in it (the head admin; the Supreme dashboard's Settings copies it for pasting into the sheet). */
   sheetScript() {

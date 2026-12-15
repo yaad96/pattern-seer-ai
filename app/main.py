@@ -26,6 +26,7 @@ from starlette.background import BackgroundTask
 from app import catalog, customers, sheets, sync, usage
 from app.clients import ClientBrand, brand_for_path, brand_page, load_clients, login_branding, theme
 from app.config import BASE_DIR, SHEET_KEY_FILE, Settings, get_settings
+from app.devices import MAX_MAX_DEVICES, MIN_MAX_DEVICES, DeviceBook, normalize_device_id
 from app.imaging.io import ImageInputError, load_upload
 from app.payments import PayBook, PayError, reason_text
 from app.pipeline import JobError, JobManager, derives_back, uses_back_picture
@@ -54,7 +55,7 @@ from app.security import (
     credentials_role,
     make_session,
 )
-from app.site_switch import CLOSED_STATUS, SiteSwitch
+from app.site_switch import CLOSED_DETAIL, CLOSED_STATUS, SiteSwitch
 from app.storage import SESSION_ID_RE, JobStore, is_valid_job_id, lock_outputs, utcnow_iso
 from app.tokens import MAX_PRICE, NotEnoughTokens, TokenBook, item_of, load_prices, panel_items
 
@@ -139,6 +140,25 @@ class TokenPricesRequest(BaseModel):
     back_same: StrictInt = Field(ge=0, le=MAX_PRICE)
     sleeve: StrictInt = Field(ge=0, le=MAX_PRICE)
     design: StrictInt | None = Field(None, ge=0, le=MAX_PRICE)
+
+
+class PluginLoginRequest(BaseModel):
+    """Illustrator plug-in JSON sign-in with Policy 2 computer locking."""
+    username: str = Field(default="", max_length=120)
+    password: str = Field(default="", max_length=200)
+    device_id: str = Field(default="", max_length=128)
+    device_label: str = Field(default="", max_length=120)
+    confirm_register: bool = False
+
+
+class DeviceLimitRequest(BaseModel):
+    """Head admin update of a client's allowed computer count (None resets to global default)."""
+    max_devices: StrictInt | None = Field(default=None, ge=MIN_MAX_DEVICES, le=MAX_MAX_DEVICES)
+
+
+class DeviceSettingsRequest(BaseModel):
+    """Head admin update of the global default computer limit per client (Policy 2)."""
+    default_max_devices: StrictInt = Field(ge=MIN_MAX_DEVICES, le=MAX_MAX_DEVICES)
 
 
 class CustomerEdit(BaseModel):
@@ -483,8 +503,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         clients = {}
     logins = {b.slug: b.login for b in clients.values() if b.login is not None}
     app.state.clients = clients
+    device_book = DeviceBook(settings.output_dir)
+    app.state.devices = device_book
+    plugin_fail_limiter = RateLimiter(30)
     manager.client_name = lambda slug: clients[slug].name if slug in clients else slug  # for the sheet log's rows
-    app.add_middleware(SecurityMiddleware, settings=settings, site=site, logins=logins)  # the dict itself: it grows
+    app.add_middleware(SecurityMiddleware, settings=settings, site=site, logins=logins, devices=device_book)  # the dict itself: it grows
 
     def login_brand(target: str) -> ClientBrand | None:
         """The client page a sign-in or sign-out leads to, when it has its own login and the site is open: its sign-in
@@ -919,6 +942,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                          "phone": clients[slug].phone if slug in clients else "",
                          "used": used.get(slug, 0), "added": added.get(slug, 0), "taka": paid.get(slug, 0),
                          "jobs": len({job.id for job in mine} | charged_jobs.get(slug, set())),  # made or charged then
+                         "devices": device_book.summary(slug),
                          "last_job_at": mine[0].created_at if mine else None})
         rows.sort(key=lambda r: (-r["used"], r["name"].lower()))
         return {"enabled": book.enabled, **board_flags(request), "days": days,
@@ -1017,6 +1041,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "enabled": book.enabled, **board_flags(request), "days": days,
             "prices": book.prices.as_dict() if book.enabled else None,
             "entry": entry_point(slug),  # its page, phone and login
+            "devices": device_book.view(slug),  # Policy 2 registered computers and seat limit
             "payments": [pay_view(pay) for pay in pays.of_client(slug)],  # its bKash payments, all time
             "client": {"slug": slug, "name": names[slug], "has_page": slug in clients, "balance": book.balance(slug),
                        "available": book.available(slug),  # less what running jobs hold: the most a take-back can take
@@ -1260,6 +1285,67 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         except ValueError as exc:
             raise HTTPException(422, str(exc)) from exc
         return {"enabled": True, **saved}
+
+    # -- Policy 2 registered computers (app/devices.py) ----------------------------------------------------------
+
+    @app.get("/api/devices/settings")
+    async def device_settings_get(request: Request) -> dict:
+        """Global default Policy 2 computer limit (head admin only; Supreme dashboard Settings)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        return device_book.settings_view()
+
+    @app.post("/api/devices/settings")
+    async def device_settings_save(request: Request, body: DeviceSettingsRequest) -> dict:
+        """Update global default Policy 2 computer limit (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        try:
+            saved = device_book.set_default_limit(body.default_max_devices)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        log.info("studio set default device limit to %d", body.default_max_devices)
+        return {"ok": True, **saved}
+
+    @app.delete("/api/devices/{slug}/{device_id}")
+    async def device_remove(request: Request, slug: str, device_id: str) -> dict:
+        """Remove one registered computer from a client (head admin and partner). Invalidates its session at once."""
+        studio_or_partner(request)
+        if slug not in client_names():
+            raise HTTPException(404, "No such client.")
+        try:
+            clean_id = normalize_device_id(device_id)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        removed, view = device_book.remove(slug, clean_id)
+        if not removed:
+            raise HTTPException(404, "That computer is not registered for this client.")
+        log.info("%s removed device %s for client %s", who(request), clean_id[:8], slug)
+        return {"ok": True, "removed": clean_id, "devices": view}
+
+    @app.post("/api/devices/{slug}/reset")
+    async def device_reset(request: Request, slug: str) -> dict:
+        """Remove all registered computers for a client (head admin and partner). Invalidates all plug-in sessions."""
+        studio_or_partner(request)
+        if slug not in client_names():
+            raise HTTPException(404, "No such client.")
+        count, view = device_book.reset(slug)
+        log.info("%s reset %d device(s) for client %s", who(request), count, slug)
+        return {"ok": True, "removed_count": count, "devices": view}
+
+    @app.post("/api/devices/{slug}/limit")
+    async def device_limit(request: Request, slug: str, body: DeviceLimitRequest) -> dict:
+        """Change a client's maximum registered computers, or pass null to inherit default (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        if slug not in client_names():
+            raise HTTPException(404, "No such client.")
+        try:
+            view = device_book.set_limit(slug, body.max_devices)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+        log.info("studio set device limit for client %s to %s", slug, body.max_devices if body.max_devices is not None else "default")
+        return {"ok": True, "devices": view}
 
     # -- bKash payments, checked by hand (app/payments.py, 2026-11-24) -------------------------------------------
 
@@ -1797,6 +1883,130 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             return response
         await asyncio.sleep(1)  # slows down password guessing
         return HTMLResponse(render_login(next, "ইউজারনেম বা পাসওয়ার্ড ভুল।", login_brand(next)), status_code=401)
+
+    @app.post("/api/plugin/login", include_in_schema=False)
+    async def plugin_login(request: Request, body: PluginLoginRequest) -> Response:
+        """Sign in from the Illustrator plug-in with Policy 2 computer locking for client accounts.
+        Demo and head admin logins stay unlocked; partner login has no plug-in panels."""
+        no_store = {"Cache-Control": "no-store"}
+        if not settings.app_password:
+            return JSONResponse(
+                {"ok": True, "status": "ok", "role": "admin", "page": "demo", "client": "", "open": True},
+                headers=no_store,
+            )
+        ip = client_key(
+            (request.client.host, request.client.port) if request.client else None,
+            dict(request.headers),
+            settings.trust_proxy_headers,
+        )
+        role = credentials_role(settings, body.username, body.password, tuple(logins.values()))
+        if not role:
+            wait = plugin_fail_limiter.check(ip, cost=1)
+            if wait is not None:
+                return JSONResponse(
+                    {"ok": False, "detail": "Too many tries to sign in. Wait a little and try again."},
+                    status_code=429,
+                    headers={**no_store, "Retry-After": str(int(wait))},
+                )
+            await asyncio.sleep(1)
+            return JSONResponse(
+                {"ok": False, "detail": "The username or the password is wrong."},
+                status_code=401,
+                headers=no_store,
+            )
+        if role != "full" and site.closed:
+            return JSONResponse({"detail": CLOSED_DETAIL}, status_code=CLOSED_STATUS, headers=no_store)
+        if role == "partner":
+            return JSONResponse(
+                {"ok": False, "detail": "The partner login has no panels of its own. Sign in with a customer's login or the demo login."},
+                status_code=403,
+                headers=no_store,
+            )
+        client = client_of(role)
+        if client is None:
+            # Head admin ('full') and 'demo' logins stay unlocked across unlimited computers.
+            out_role = "demo" if role == "demo" else "admin"
+            response = JSONResponse(
+                {"ok": True, "status": "ok", "role": out_role, "page": "demo", "client": ""},
+                headers=no_store,
+            )
+            response.set_cookie(
+                SESSION_COOKIE,
+                make_session(settings, role),
+                max_age=SESSION_DAYS * 86400,
+                httponly=True,
+                secure=settings.cookie_secure,
+                samesite="lax",
+                path="/",
+            )
+            return response
+
+        try:
+            dev_id = normalize_device_id(body.device_id)
+        except ValueError:
+            return JSONResponse(
+                {"ok": False, "detail": "Could not identify this computer. Please update the Design Solutions plug-in."},
+                status_code=422,
+                headers=no_store,
+            )
+        auth = device_book.authorize(client, dev_id, body.device_label, confirm=body.confirm_register)
+        if auth["status"] == "confirm_device":
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "status": "confirm_device",
+                    "role": "client",
+                    "client": client,
+                    "slot": auth["slot"],
+                    "max_devices": auth["max_devices"],
+                    "count": auth["count"],
+                    "label": auth["label"],
+                    "devices": auth["devices"],
+                },
+                headers=no_store,
+            )
+        if auth["status"] == "limit_reached":
+            max_d = auth["max_devices"]
+            plural = "" if max_d == 1 else "s"
+            return JSONResponse(
+                {
+                    "ok": False,
+                    "status": "device_limit",
+                    "code": "device_limit",
+                    "max_devices": max_d,
+                    "count": auth["count"],
+                    "devices": auth["devices"],
+                    "detail": f"This account is already locked to {max_d} computer{plural}. To change a computer, please contact support.",
+                },
+                status_code=403,
+                headers=no_store,
+            )
+        response = JSONResponse(
+            {
+                "ok": True,
+                "status": "ok",
+                "role": "client",
+                "page": f"client:{client}",
+                "client": client,
+                "device": {
+                    "slot": auth["slot"],
+                    "max_devices": auth["max_devices"],
+                    "label": auth["label"],
+                    "newly_registered": auth["newly_registered"],
+                },
+            },
+            headers=no_store,
+        )
+        response.set_cookie(
+            SESSION_COOKIE,
+            make_session(settings, role, logins.get(client), device_id=dev_id),
+            max_age=SESSION_DAYS * 86400,
+            httponly=True,
+            secure=settings.cookie_secure,
+            samesite="lax",
+            path="/",
+        )
+        return response
 
     @app.get("/logout", include_in_schema=False)
     async def logout(next: str = "") -> Response:

@@ -185,14 +185,18 @@ async function clientCosts(days) {
 const payBox = h('div');
 const sheetBox = h('div');
 const pricesBox = h('div');
+const deviceLimitBox = h('div');
 const storageBox = h('div');
 const pricingSimBox = card('Pricing & Profit Simulator', [
   h('p', { class: 'hint' }, 'Private interactive pricing calculator for partner discussions (R&D, server, and Illustrator fixed costs) synced live with the Bangla customer pricing page.'),
   h('div', { style: 'margin-top:10px' },
     h('a', { class: 'btn btn-primary', href: '/pricing-partner' }, icon('chart'), 'Open Pricing Simulator')),
 ], { note: 'Studio login only.' });
-const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, sheetBox, h('div', { class: 'settings-pair' }, pricesBox, storageBox), pricingSimBox);
+const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, sheetBox,
+  h('div', { class: 'settings-pair' }, pricesBox, deviceLimitBox),
+  h('div', { class: 'settings-pair' }, storageBox, pricingSimBox));
 let pay = null; // GET /api/pay/settings
+let deviceSettings = null; // GET /api/devices/settings
 let pricesDirty = false;
 
 async function loadSettings() {
@@ -201,11 +205,19 @@ async function loadSettings() {
   renderSheet();
   renderStorage();
   if (!pay) replace(payBox, card('bKash', loadingRow('Loading…')));
-  try {
-    pay = await api.paySettings();
+  if (!deviceSettings) replace(deviceLimitBox, card('Device limit', loadingRow('Loading…')));
+  const [payRes, devRes] = await Promise.allSettled([api.paySettings(), api.deviceSettings()]);
+  if (payRes.status === 'fulfilled') {
+    pay = payRes.value;
     renderPay();
-  } catch (err) {
-    replace(payBox, card('bKash', callout('error', err.message)));
+  } else {
+    replace(payBox, card('bKash', callout('error', payRes.reason.message)));
+  }
+  if (devRes.status === 'fulfilled') {
+    deviceSettings = devRes.value;
+    renderDeviceSettings();
+  } else {
+    replace(deviceLimitBox, card('Device limit', callout('error', devRes.reason.message)));
   }
 }
 
@@ -400,6 +412,48 @@ function renderPrices() {
     h('p', { class: 'hint' }, 'New prices take effect right away for new jobs (0 = free). Saved on this server across restarts and deploys.'),
     updatedAt ? h('p', { class: 'hint' }, `Last changed ${fmtDateTime(updatedAt)}.`) : null,
   ], { note: 'Only you can change token prices. Your partner cannot.' }));
+}
+
+function renderDeviceSettings() {
+  if (!deviceSettings) {
+    replace(deviceLimitBox, card('Device limit', loadingRow('Loading…')));
+    return;
+  }
+  const min = deviceSettings.min || 1;
+  const max = deviceSettings.max || 20;
+  const cur = deviceSettings.default_max_devices ?? 2;
+  const limitIn = inputEl({
+    type: 'number', min: String(min), max: String(max), step: '1', inputmode: 'numeric',
+    value: String(cur), id: 'default-device-limit',
+  });
+  const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Save limit');
+  const form = h('form', { class: 'pay-number-form' }, limitIn, saveBtn);
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const val = Number(limitIn.value.trim());
+    if (!limitIn.value.trim() || !Number.isInteger(val) || val < min || val > max) {
+      toast(`Enter a whole number from ${min} to ${max}.`, { kind: 'warning' });
+      limitIn.focus();
+      return;
+    }
+    setBusy(saveBtn, true, 'Saving…');
+    try {
+      deviceSettings = await api.saveDeviceSettings(val);
+      toast(`Saved. Default limit is now ${val} computer${val === 1 ? '' : 's'} per client.`, { kind: 'success' });
+      renderDeviceSettings();
+      if (board) board.reload();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (saveBtn.isConnected) setBusy(saveBtn, false);
+    }
+  });
+  replace(deviceLimitBox, card('Device limit', [
+    h('div', { class: 'field' },
+      h('label', { class: 'field-label', for: 'default-device-limit' }, 'Default computers per client'),
+      form,
+      h('p', { class: 'hint' }, 'Applies right away to all clients without a custom limit. You can also set a different limit for any individual client under Clients → client name → Registered computers.')),
+    deviceSettings.updated_at ? h('p', { class: 'hint' }, `Last changed ${fmtDateTime(deviceSettings.updated_at)}.`) : null,
+  ], { note: 'Only you can change the device limit. Your partner cannot.' }));
 }
 
 function renderStorage() {

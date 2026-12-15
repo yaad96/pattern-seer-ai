@@ -1124,6 +1124,9 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
 /* a client's entry point, and the Customer EntryPoint Builder (boards.js, 2026-11-24) */
 .entry-list { align-items: center; }
 .entry-value { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }
+.device-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.device-limit-form { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
+.device-limit-input { width: 64px; height: 32px; padding: 0 8px; text-align: center; }
 .modal.builder-dialog { width: min(720px, calc(100vw - 32px)); }
 .builder { display: flex; flex-direction: column; gap: 16px; }
 .builder-link-row { display: flex; align-items: center; gap: 0; }

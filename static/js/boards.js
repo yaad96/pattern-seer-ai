@@ -501,7 +501,7 @@ export function startBoard(options) {
         h('p', { class: 'empty-text' }, 'A client appears here once it has its own page.'));
     }
     if (!list.length) return h('p', { class: 'hint' }, 'No client matches the search.');
-    const heads = ['Client', 'Phone', 'Balance now', 'Used', 'Added', 'Taka received', 'Jobs',
+    const heads = ['Client', 'Phone', 'Balance now', 'Used', 'Added', 'Taka received', 'Jobs', 'Devices',
       ...(costs ? ['Real cost', 'Real cost per 100 tokens'] : []), 'Last job'];
     const words = new Set(['Client', 'Phone', 'Last job']); // the other columns are numbers
     return labelTable(h('table', { class: 'dash-table' },
@@ -510,6 +510,8 @@ export function startBoard(options) {
       }, t)))),
       h('tbody', null, list.map((c) => {
         const k = costs ? costs.get(c.slug) || { cost: 0, tokens: 0 } : null;
+        const dev = c.devices || { count: 0, max_devices: 2 };
+        const full = dev.count >= dev.max_devices;
         return h('tr', null,
           h('td', null, h('a', { href: clientHash(c.slug) }, c.name),
             c.has_page ? null : [' ', h('span', { class: 'badge' }, 'No page now')]),
@@ -519,6 +521,9 @@ export function startBoard(options) {
           h('td', { class: 'num' }, signed(c.added)),
           h('td', { class: 'num' }, c.taka ? taka(c.taka) : '–'),
           h('td', { class: 'num' }, fmtInt(c.jobs)),
+          h('td', { class: 'num nowrap' }, full
+            ? h('span', { class: 'badge badge-accent' }, `${fmtInt(dev.count)}/${fmtInt(dev.max_devices)}`)
+            : `${fmtInt(dev.count)}/${fmtInt(dev.max_devices)}`),
           k ? h('td', { class: 'num' }, money(k.cost)) : null,
           k ? h('td', { class: 'num' }, k.tokens ? money((k.cost / k.tokens) * 100) : '–') : null,
           h('td', { class: 'nowrap' }, c.last_job_at ? fmtDateTime(c.last_job_at) : '–'));
@@ -571,6 +576,7 @@ export function startBoard(options) {
         k ? tile('Real cost · only you', money(k.cost), h('span', null, k.tokens ? `${money((k.cost / k.tokens) * 100)} per 100 tokens` : periodText()), 'only-you')
           : tile('Jobs', fmtInt(made), h('span', null, periodText()))),
       entryCard(c, detail.entry),
+      devicesCard(c, detail.devices),
       card('Jobs', jobsBody, { note: periodText(), bodyClass: 'dash-scroll' }),
       card('bKash payments', detail.payments.length ? paysTable(detail.payments, { withClient: false })
         : h('p', { class: 'hint' }, 'This client has sent no bKash payment yet.'),
@@ -602,6 +608,123 @@ export function startBoard(options) {
       h('dt', null, 'Phone'), h('dd', null, entry.phone ? h('a', { href: `tel:${entry.phone.replace(/[^0-9+]/g, '')}` }, entry.phone) : '–'),
       entry.made_at ? [h('dt', null, 'Made'), h('dd', null, `${fmtDateTime(entry.made_at)} by the ${who(entry.made_by).toLowerCase()}`)] : null),
     { note: 'What the customer needs to get in.', actions: editBtn });
+  }
+
+  /** Registered Illustrator computers locked to this client (Policy 2). Both head admin and partner can view, remove
+   * a single computer, or reset all; only the head admin can change the maximum computer limit. */
+  function devicesCard(c, info) {
+    const dev = info || { count: 0, max_devices: 2, devices: [] };
+    const list = Array.isArray(dev.devices) ? dev.devices : [];
+    const max = Number.isInteger(dev.max_devices) ? dev.max_devices : 2;
+    const canEditLimit = Boolean(overview && overview.can_take_back);
+
+    const actionItems = [];
+    if (canEditLimit) {
+      const limitIn = inputEl({
+        type: 'number', min: '1', max: '20', step: '1', inputmode: 'numeric',
+        value: String(max), class: 'input device-limit-input', 'aria-label': 'Max computers',
+      });
+      const saveBtn = h('button', { type: 'button', class: 'btn btn-sm' }, 'Save');
+      saveBtn.addEventListener('click', async () => {
+        const next = Number(limitIn.value);
+        if (!Number.isInteger(next) || next < 1 || next > 20) {
+          toast('Enter a whole number between 1 and 20.', { kind: 'warning' });
+          limitIn.focus();
+          return;
+        }
+        if (next === max) return;
+        setBusy(saveBtn, true, 'Saving…');
+        try {
+          await api.setClientDeviceLimit(c.slug, next);
+          toast(`Device limit for ${c.name} set to ${next}.`, { kind: 'success' });
+          await load();
+        } catch (err) {
+          toast(err.message, { kind: 'error' });
+          if (saveBtn.isConnected) setBusy(saveBtn, false);
+        }
+      });
+      const limitControls = [h('span', { class: 'muted' }, 'Max'), limitIn, saveBtn];
+      if (dev.custom_limit && Number.isInteger(dev.default_max_devices)) {
+        const defBtn = h('button', { type: 'button', class: 'btn btn-sm btn-ghost' }, `Use default (${dev.default_max_devices})`);
+        defBtn.addEventListener('click', async () => {
+          setBusy(defBtn, true, 'Saving…');
+          try {
+            await api.setClientDeviceLimit(c.slug, null);
+            toast(`${c.name} now uses the default limit (${dev.default_max_devices}).`, { kind: 'success' });
+            await load();
+          } catch (err) {
+            toast(err.message, { kind: 'error' });
+            if (defBtn.isConnected) setBusy(defBtn, false);
+          }
+        });
+        limitControls.push(defBtn);
+      }
+      actionItems.push(h('span', { class: 'device-limit-form' }, limitControls));
+    }
+    if (list.length) {
+      const resetBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger' }, 'Reset all');
+      resetBtn.addEventListener('click', async () => {
+        const ok = await confirmDialog({
+          title: `Reset all computers for ${c.name}?`,
+          message: `All ${list.length} registered computer${list.length === 1 ? '' : 's'} will be removed and signed out immediately. The customer can register up to ${max} new computer${max === 1 ? '' : 's'}.`,
+          confirmLabel: 'Reset all',
+          danger: true,
+        });
+        if (!ok) return;
+        setBusy(resetBtn, true, 'Resetting…');
+        try {
+          await api.resetClientDevices(c.slug);
+          toast(`All registered computers cleared for ${c.name}.`, { kind: 'success' });
+          await load();
+        } catch (err) {
+          toast(err.message, { kind: 'error' });
+          if (resetBtn.isConnected) setBusy(resetBtn, false);
+        }
+      });
+      actionItems.push(resetBtn);
+    }
+
+    const body = list.length ? labelTable(h('table', { class: 'dash-table' },
+      h('thead', null, h('tr', null, ['#', 'Computer', 'Registered', 'Last seen', ''].map((t) => h('th', { class: t === '#' ? 'num' : null }, t)))),
+      h('tbody', null, list.map((d, idx) => {
+        const rmBtn = h('button', { type: 'button', class: 'btn btn-sm btn-danger' }, 'Remove');
+        rmBtn.addEventListener('click', async () => {
+          const ok = await confirmDialog({
+            title: `Remove ${d.label}?`,
+            message: `${d.label} will be signed out immediately and its slot will open for another computer.`,
+            confirmLabel: 'Remove',
+            danger: true,
+          });
+          if (!ok) return;
+          setBusy(rmBtn, true, 'Removing…');
+          try {
+            await api.removeClientDevice(c.slug, d.id);
+            toast(`Removed ${d.label}.`, { kind: 'success' });
+            await load();
+          } catch (err) {
+            toast(err.message, { kind: 'error' });
+            if (rmBtn.isConnected) setBusy(rmBtn, false);
+          }
+        });
+        return h('tr', null,
+          h('td', { class: 'num' }, String(idx + 1)),
+          h('td', null, h('strong', null, d.label || 'Unknown computer'),
+            h('div', { class: 'dash-sub mono' }, `ID ${String(d.id || '').slice(0, 8)}…`)),
+          h('td', { class: 'nowrap' }, d.registered_at ? fmtDateTime(d.registered_at) : '–'),
+          h('td', { class: 'nowrap' }, d.last_seen ? fmtDateTime(d.last_seen) : '–'),
+          h('td', { class: 'nowrap pay-actions' }, rmBtn));
+      }))))
+      : h('p', { class: 'hint' }, 'No computers registered yet.');
+
+    const note = list.length
+      ? `${fmtInt(list.length)} of ${fmtInt(max)} computer${max === 1 ? '' : 's'} registered. Removing a computer signs it out immediately and frees a slot.`
+      : `0 of ${fmtInt(max)} registered. The first ${fmtInt(max)} Illustrator computer${max === 1 ? '' : 's'} to sign in will lock to this account.`;
+
+    return card('Registered computers', body, {
+      note,
+      bodyClass: list.length ? 'dash-scroll' : null,
+      actions: actionItems.length ? h('div', { class: 'device-actions' }, actionItems) : null,
+    });
   }
 
   /** A password to read out or type on a phone, like the builder's: three groups of four, no look-alike letters. */
