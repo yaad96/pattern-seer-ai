@@ -314,6 +314,9 @@ a { color: var(--accent-text); }
    Everything else of the tool's is in naamnumbertool.css. */
 #tab-naam { display: none; }
 .has-naam #tab-naam { display: inline-flex; }
+/* Design from description (Text-to-Design): hidden for now; code kept intact (app.js SHOW_DESIGN). */
+#tab-design { display: none; }
+.has-design #tab-design { display: inline-flex; }
 
 .choices { display: grid; gap: 8px; }
 .choice { position: relative; display: block; cursor: pointer; }

@@ -22,6 +22,7 @@ import { TOKEN_ITEMS } from './tokens.js';
 import { ITEM_ORDER, pricesParts } from './tokenviews.js';
 import { callout, copyText, field, inputEl, loadingRow, modal, setBusy, toast } from './ui.js';
 
+const SHOW_DESIGN = false; // Text-to-Design hidden for now; set true to re-enable "Continue in chat"
 const GB = 1e9;
 const DAY_MS = 86400000;
 const JOB_ID_RE = /^\d{8}-\d{6}-[0-9a-f]{6}$/;
@@ -57,8 +58,8 @@ async function ensureHistory() {
     if (!historyView) {
       historyView = initHistory(historyEl, {
         scope: 'studio',
-        // a design goes on in the image tools' Design tab, on the main page
-        onContinue: (job) => { window.location.href = `/?continue=${encodeURIComponent(job.id)}#design`; },
+        // a design goes on in the image tools' Design tab, on the main page (hidden while T2D is off)
+        onContinue: SHOW_DESIGN ? (job) => { window.location.href = `/?continue=${encodeURIComponent(job.id)}#design`; } : null,
         onDeleted,
       });
     }

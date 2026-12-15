@@ -15,7 +15,8 @@ import { withoutModel } from './results.js';
 import { purseChip, refreshPurse, startPurse } from './tokens.js';
 import { callout, toast } from './ui.js';
 
-const TABS = ['recreate', 'design'];
+const SHOW_DESIGN = false; // Text-to-Design hidden for now; set true to re-enable with all code intact
+const TABS = SHOW_DESIGN ? ['recreate', 'design'] : ['recreate'];
 // The head admin's dashboard is its own page since 2026-11-24, /supreme-dashboard (supremeboard.js), linked from
 // the header here; it was this page's fourth tab, #dashboard, which still leads there. Since 2026-11-25 the head
 // admin's History is a tab of that dashboard too (the owner: "in supreme dashboard, move the history inside it"):
@@ -141,7 +142,7 @@ function wireGlobalInput(tabs, recreate, design) {
     if (tabs.current() === 'recreate') {
       e.preventDefault();
       recreate.acceptFile(files[0]);
-    } else if (tabs.current() === 'design') {
+    } else if (tabs.current() === 'design' && design) {
       e.preventDefault();
       design.addAttachments(files);
     }
@@ -173,6 +174,11 @@ function renderBootError(bootEl, message) {
 
 async function boot() {
   const bootEl = document.getElementById('boot');
+  if (SHOW_DESIGN) {
+    document.documentElement.classList.add('has-design');
+    const designTabEl = document.getElementById('tab-design');
+    if (designTabEl) designTabEl.hidden = false;
+  }
   let config;
   try {
     config = await loadConfig();
@@ -214,7 +220,7 @@ async function boot() {
         },
       });
       recreate = initRecreate(document.getElementById('panel-recreate'), { customer: true, keyPrefix: KEY, client: CLIENT, jobsBox });
-      const design = initDesign(document.getElementById('panel-design'), { customer: true, keyPrefix: KEY, client: CLIENT });
+      const design = SHOW_DESIGN ? initDesign(document.getElementById('panel-design'), { customer: true, keyPrefix: KEY, client: CLIENT }) : null;
       // a client page also has its own History (history.js, the jobs that client made; since 2026-11-24) and its
       // "Customer dashboard" (customerboard.js, the tokens); the demo page has the History (the demo login's jobs)
       // and no tokens; /experiment has neither
@@ -223,10 +229,10 @@ async function boot() {
         scope: 'customer',
         client: CLIENT,
         demo: DEMO_PAGE,
-        onContinue: (job) => {
+        onContinue: SHOW_DESIGN ? (job) => {
           tabs.select('design', false);
           design.continueFrom(job);
-        },
+        } : null,
       }) : null;
       // The Naam-Nambar Tool (naamnumbertool.js; app/naamnumbertool/ on the server): a team's player list turned into a print-ready roll
       // layout. Only where the server has it on (/api/config naam_nambar) and the page has its own jobs. For now that
@@ -246,7 +252,7 @@ async function boot() {
         }
         naamTab.then((tab) => tab.activate()).catch(() => {});
       };
-      const names = ['recreate', 'design', ...(historyTab ? ['history'] : []), ...(NAAM ? ['naam'] : []), ...(board ? ['tokens'] : [])];
+      const names = ['recreate', ...(SHOW_DESIGN ? ['design'] : []), ...(historyTab ? ['history'] : []), ...(NAAM ? ['naam'] : []), ...(board ? ['tokens'] : [])];
       tabs = initTabs((name) => {
         if (board) {
           if (name === 'tokens') board.activate();
@@ -280,8 +286,8 @@ async function boot() {
         },
       });
       recreate = initRecreate(document.getElementById('panel-recreate'), { customer: true, staff: true, keyPrefix: MODE, jobsBox });
-      const design = initDesign(document.getElementById('panel-design'), { keyPrefix: MODE });
-      tabs = initTabs(() => {}, ['recreate', 'design']); // no History tab (it is on the studio page)
+      const design = SHOW_DESIGN ? initDesign(document.getElementById('panel-design'), { keyPrefix: MODE }) : null;
+      tabs = initTabs(() => {}, TABS); // no History tab (it is on the studio page)
       wireGlobalInput(tabs, recreate, design);
       bootEl.remove();
     } catch (err) {
@@ -317,12 +323,12 @@ async function boot() {
       },
     });
     recreate = initRecreate(document.getElementById('panel-recreate'), { jobsBox });
-    const design = initDesign(document.getElementById('panel-design'));
+    const design = SHOW_DESIGN ? initDesign(document.getElementById('panel-design')) : null;
     tabs = initTabs(() => {});
     // History's "Continue in chat" (now in the Supreme dashboard): /?continue=<job id>#design goes on with that
     // design here, once the chat saved in this browser is back
     const wanted = new URLSearchParams(window.location.search).get('continue');
-    if (wanted && /^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/.test(wanted)) {
+    if (SHOW_DESIGN && design && wanted && /^[0-9]{8}-[0-9]{6}-[0-9a-f]{6}$/.test(wanted)) {
       window.history.replaceState(null, '', '/#design');
       tabs.select('design', false);
       design.ready.then(() => api.job(wanted)).then((job) => design.continueFrom(job))
