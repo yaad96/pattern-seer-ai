@@ -42,11 +42,14 @@ MAX_IMAGE_SIDE = 4096  # px; a logo needs far less, and a huge one would cost ev
 TEXT_LIMIT = 80  # characters, for the name and each wordmark part
 ROLES = ("primary", "secondary", "tertiary")  # the client's colours; the wordmark's parts name one, or "text"
 MARK_HEIGHT = 30  # the header logo's height in CSS px (static/css/app.css .brand-logo)
+PLUGIN_MARK_HEIGHT = 22  # header logo height in the narrow Illustrator plug-in bar
 LOGIN_LOGO_WIDTH = 260
 
-# The app's own surfaces (static/css/app.css), which the client's colours must read well on.
+# The app's own surfaces (static/css/app.css) and Illustrator plug-in surfaces, which the client's colours must read well on.
 WHITE, BLACK = "#ffffff", "#000000"
 DARK_SURFACE, DARK_SURFACE_2 = "#151922", "#1b2029"
+PANEL_DARK_BG, PANEL_DARK_CARD = "#323232", "#3b3b3b"
+PANEL_LIGHT_BG, PANEL_LIGHT_CARD = "#f0f0f0", "#ffffff"
 
 
 # ---------- colours ----------
@@ -381,3 +384,84 @@ def login_branding(brand: ClientBrand) -> tuple[str, str, str]:
     heading = (f'<h1 class="logo"><img src="{brand.logo}" alt="{_attr(brand.name)}" width="{LOGIN_LOGO_WIDTH}" '
                f'height="{height}"></h1>')
     return f"সাইন ইন - {_attr(brand.name)}", style, heading
+
+
+def plugin_brand(brand: ClientBrand) -> dict:
+    """Header logo, wordmark, and WCAG-checked Illustrator plug-in light/dark CSS variables for `brand`."""
+    light_map = dict(brand.light)
+    dark_map = dict(brand.dark)
+    p = light_map["--band-1"]
+    s = light_map["--band-2"]
+    t_light = light_map["--brand-3"]
+    t_dark = dark_map["--brand-3"]
+
+    tab_on_bg = readable(mix(p, BLACK, 0.38), (WHITE,), BLACK, 6.5)
+    tab_bg_l = mix(p, WHITE, 0.78)
+    tab_hover_l = mix(p, WHITE, 0.87)
+    light_tokens = {
+        "--accent": light_map["--accent"],
+        "--accent-hover": light_map["--accent-hover"],
+        "--accent-text": WHITE,
+        "--accent-soft": light_map["--accent-soft"],
+        "--accent-border": light_map["--accent-border"],
+        "--link": readable(p, (PANEL_LIGHT_BG, PANEL_LIGHT_CARD), BLACK, 4.5),
+        "--pp-busy-text": readable(p, (PANEL_LIGHT_CARD, light_map["--accent-soft"]), BLACK, 4.5),
+        "--brand-1": readable(p, (PANEL_LIGHT_BG,), BLACK, 4.5),
+        "--brand-2": readable(s, (PANEL_LIGHT_BG,), BLACK, 4.5),
+        "--brand-3": readable(t_light, (PANEL_LIGHT_BG,), BLACK, 4.5),
+        "--step-text": readable(s, (PANEL_LIGHT_CARD,), BLACK, 4.5),
+        "--band-1": p,
+        "--band-2": s,
+        "--tab-bg": tab_bg_l,
+        "--tab-hover": tab_hover_l,
+        "--tab-border": mix(p, WHITE, 0.42),
+        "--tab-text": readable(p, (tab_bg_l, tab_hover_l), BLACK, 5.5),
+        "--tab-on-bg": tab_on_bg,
+        "--tab-on-border": mix(tab_on_bg, BLACK, 0.25),
+        "--tab-on-text": WHITE,
+        "--tab-on-shadow": "none",
+    }
+
+    dark_soft_tone = mix(p, WHITE, 0.35)
+    dark_soft_bg = _over(dark_soft_tone, 0.16, PANEL_DARK_CARD)
+    tab_bg_d = mix(p, WHITE, 0.68)
+    tab_hover_d = mix(p, WHITE, 0.78)
+    dark_tokens = {
+        "--accent": dark_map["--accent"],
+        "--accent-hover": dark_map["--accent-hover"],
+        "--accent-text": WHITE,
+        "--accent-soft": _rgba(dark_soft_tone, 0.16),
+        "--accent-border": _rgba(mix(p, WHITE, 0.45), 0.5),
+        "--link": readable(p, (PANEL_DARK_BG, PANEL_DARK_CARD), WHITE, 4.5),
+        "--pp-busy-text": readable(p, (PANEL_DARK_CARD, dark_soft_bg), WHITE, 4.5),
+        "--brand-1": readable(p, (PANEL_DARK_BG,), WHITE, 4.5),
+        "--brand-2": readable(s, (PANEL_DARK_BG,), WHITE, 4.5),
+        "--brand-3": readable(t_dark, (PANEL_DARK_BG,), WHITE, 4.5),
+        "--step-text": readable(s, (PANEL_DARK_CARD,), WHITE, 4.5),
+        "--band-1": p,
+        "--band-2": s,
+        "--tab-bg": tab_bg_d,
+        "--tab-hover": tab_hover_d,
+        "--tab-border": mix(p, WHITE, 0.38),
+        "--tab-text": readable(p, (tab_bg_d, tab_hover_d), BLACK, 5.5),
+        "--tab-on-bg": tab_on_bg,
+        "--tab-on-border": mix(p, WHITE, 0.48),
+        "--tab-on-text": WHITE,
+        "--tab-on-shadow": f"0 1px 4px {_rgba(tab_on_bg, 0.55)}",
+    }
+
+    width = max(1, round(brand.mark_size[0] * PLUGIN_MARK_HEIGHT / max(1, brand.mark_size[1])))
+    return {
+        "slug": brand.slug,
+        "name": brand.name,
+        "mark": brand.mark,
+        "mark_width": width,
+        "mark_height": PLUGIN_MARK_HEIGHT,
+        "mark_alt": brand.mark_alt or brand.name,
+        "wordmark": [
+            [text, "text" if role == "text" else str(ROLES.index(role) + 1)]
+            for text, role in brand.wordmark
+        ],
+        "light": light_tokens,
+        "dark": dark_tokens,
+    }

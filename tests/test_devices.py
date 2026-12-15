@@ -116,13 +116,35 @@ def test_policy2_machine_x_p_z_y_lifecycle(tmp_path: Path):
         assert body["slot"] == 1 and body["max_devices"] == 2
         assert SESSION_COOKIE not in mac_x.cookies
 
-        # 2. Machine X confirms -> locked as slot 1, device-bound cookie issued
+        # 2. Machine X confirms -> locked as slot 1, device-bound cookie + client brand payload issued
         ok_x = _plugin_login(mac_x, "acme", "acme-pw-1", DEV_X, "MACHINE-X (Windows)", confirm=True)
         assert ok_x.status_code == 200
         b_ok = ok_x.json()
         assert b_ok["ok"] is True and b_ok["role"] == "client" and b_ok["client"] == "acme"
         assert b_ok["device"]["slot"] == 1 and b_ok["device"]["newly_registered"] is True
         assert SESSION_COOKIE in mac_x.cookies
+        brand = b_ok["brand"]
+        assert brand["slug"] == "acme" and brand["name"] == "Acme FC"
+        assert brand["mark"].startswith("data:image/png;base64,")
+        assert brand["mark_height"] == 22 and brand["mark_width"] >= 1
+        assert brand["wordmark"] == [["Acme FC", "text"]]
+        for mode in ("light", "dark"):
+            pal = brand[mode]
+            for key in ("--accent", "--link", "--band-1", "--band-2", "--tab-bg", "--tab-text", "--tab-on-bg", "--tab-on-text"):
+                assert key in pal and pal[key]
+        from app.clients import contrast, PANEL_DARK_BG, PANEL_DARK_CARD, PANEL_LIGHT_BG, PANEL_LIGHT_CARD
+        assert contrast(brand["dark"]["--link"], PANEL_DARK_BG) >= 4.5
+        assert contrast(brand["dark"]["--link"], PANEL_DARK_CARD) >= 4.5
+        assert contrast(brand["light"]["--link"], PANEL_LIGHT_BG) >= 4.5
+        assert contrast(brand["light"]["--link"], PANEL_LIGHT_CARD) >= 4.5
+        assert contrast(brand["dark"]["--tab-text"], brand["dark"]["--tab-bg"]) >= 5.5
+        assert contrast(brand["light"]["--tab-text"], brand["light"]["--tab-bg"]) >= 5.5
+        assert contrast(brand["dark"]["--tab-on-text"], brand["dark"]["--tab-on-bg"]) >= 6.5
+
+        # Demo login does not carry any client brand payload
+        demo_c = TestClient(app)
+        demo_ok = _plugin_login(demo_c, "demo", "demo-pw-1", DEV_X, "MACHINE-X (Windows)")
+        assert demo_ok.status_code == 200 and demo_ok.json().get("brand") is None
 
         # Machine X can use plug-in creation and NNT routes with matching X-PS-Device header
         r_rec = mac_x.post(

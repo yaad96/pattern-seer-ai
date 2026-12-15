@@ -24,7 +24,7 @@ from pydantic import BaseModel, Field, StrictInt, ValidationError, field_validat
 from starlette.background import BackgroundTask
 
 from app import catalog, customers, sheets, sync, usage
-from app.clients import ClientBrand, brand_for_path, brand_page, load_clients, login_branding, theme
+from app.clients import ClientBrand, brand_for_path, brand_page, load_clients, login_branding, plugin_brand, theme
 from app.config import BASE_DIR, SHEET_KEY_FILE, Settings, get_settings
 from app.devices import MAX_MAX_DEVICES, MIN_MAX_DEVICES, DeviceBook, normalize_device_id
 from app.imaging.io import ImageInputError, load_upload
@@ -1989,6 +1989,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=403,
                 headers=no_store,
             )
+        client_brand = clients.get(client)
         response = JSONResponse(
             {
                 "ok": True,
@@ -1996,6 +1997,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "role": "client",
                 "page": f"client:{client}",
                 "client": client,
+                "brand": plugin_brand(client_brand) if client_brand is not None else None,
                 "device": {
                     "slot": auth["slot"],
                     "max_devices": auth["max_devices"],
