@@ -113,6 +113,9 @@ const BN = new Map(Object.entries({
   // The client page's "Customer dashboard" tab (customerboard.js, tokenviews.js), the owner's name for it.
   'Customer dashboard': 'কাস্টমার ড্যাশবোর্ড',
   'Buy tokens': 'টোকেন কিনুন',
+  'Design Solutions Illustrator plug-in': 'Design Solutions Illustrator প্লাগ-ইন',
+  'Work directly inside Adobe Illustrator (Windows & Mac).': 'সরাসরি Adobe Illustrator-এর ভেতর থেকেই কাজ করুন (Windows ও Mac)।',
+  'Download plug-in': 'প্লাগ-ইন ডাউনলোড করুন',
   'Buying tokens here is coming soon. For now, please contact the head admin.': 'এখান থেকে টোকেন কেনার সুবিধা শীঘ্রই আসছে। আপাতত হেড অ্যাডমিনের সাথে যোগাযোগ করুন।',
   'Tokens are not in use.': 'টোকেন এখন চালু নেই।',
   'Seen with the head admin login: these are this client’s tokens.': 'হেড অ্যাডমিন লগইনে দেখছেন: এগুলো এই ক্লায়েন্টের টোকেন।',

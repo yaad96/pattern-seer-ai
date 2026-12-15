@@ -16,6 +16,7 @@ import { purseChip, refreshPurse, startPurse } from './tokens.js';
 import { callout, toast } from './ui.js';
 
 const SHOW_DESIGN = false; // Text-to-Design hidden for now; set true to re-enable with all code intact
+const SHOW_WEB_TOOLS = false; // Customer (/client_<slug>) & Demo (/customerep) act as account portal (Customer dashboard + History only); set true to restore web Recreate/NNT
 const TABS = SHOW_DESIGN ? ['recreate', 'design'] : ['recreate'];
 // The head admin's dashboard is its own page since 2026-11-24, /supreme-dashboard (supremeboard.js), linked from
 // the header here; it was this page's fourth tab, #dashboard, which still leads there. Since 2026-11-25 the head
@@ -130,7 +131,7 @@ function initTabs(onShow, names = TABS) {
   });
   window.addEventListener('hashchange', () => select(window.location.hash.slice(1), false));
   const fromHash = window.location.hash.slice(1);
-  select(names.includes(fromHash) ? fromHash : storage.get(tabKey, 'recreate'), false);
+  select(names.includes(fromHash) ? fromHash : storage.get(tabKey, names[0]), false);
   return { current: () => current, select };
 }
 
@@ -139,7 +140,7 @@ function wireGlobalInput(tabs, recreate, design) {
     if (document.querySelector('dialog[open]')) return;
     const files = imageFilesFrom(e.clipboardData);
     if (!files.length) return;
-    if (tabs.current() === 'recreate') {
+    if (tabs.current() === 'recreate' && recreate) {
       e.preventDefault();
       recreate.acceptFile(files[0]);
     } else if (tabs.current() === 'design' && design) {
@@ -188,6 +189,14 @@ async function boot() {
   }
   if (CUSTOMER) {
     try {
+      const PORTAL_ONLY = MODE === 'customer' && !SHOW_WEB_TOOLS;
+      if (PORTAL_ONLY) {
+        document.documentElement.classList.add('portal-only');
+        ['tab-recreate', 'tab-design', 'tab-naam'].forEach((id) => {
+          const el = document.getElementById(id);
+          if (el) el.hidden = true;
+        });
+      }
       renderCustomerBanner(config);
       startPurse(CLIENT); // a client page: its purse of our tokens (nothing elsewhere)
       renderHeaderActions(config, CLIENT ? [purseChip({ href: '#tokens' })] : []);
@@ -201,7 +210,7 @@ async function boot() {
       const OWN_HISTORY = Boolean(CLIENT) || DEMO_PAGE;
       // a job still being made after it left the Result area (jobsbox.js): a page with its own History opens it
       // there; /experiment has none, so there it is shown in the Result area again
-      const jobsBox = initJobsBox({
+      const jobsBox = PORTAL_ONLY ? null : initJobsBox({
         key: `${KEY}.bgJobs`,
         history: OWN_HISTORY,
         stageText: withoutModel,
@@ -219,8 +228,8 @@ async function boot() {
           if (historyTab && tabs && tabs.current() === 'history') historyTab.activate();
         },
       });
-      recreate = initRecreate(document.getElementById('panel-recreate'), { customer: true, keyPrefix: KEY, client: CLIENT, jobsBox });
-      const design = SHOW_DESIGN ? initDesign(document.getElementById('panel-design'), { customer: true, keyPrefix: KEY, client: CLIENT }) : null;
+      recreate = PORTAL_ONLY ? null : initRecreate(document.getElementById('panel-recreate'), { customer: true, keyPrefix: KEY, client: CLIENT, jobsBox });
+      const design = (!PORTAL_ONLY && SHOW_DESIGN) ? initDesign(document.getElementById('panel-design'), { customer: true, keyPrefix: KEY, client: CLIENT }) : null;
       // a client page also has its own History (history.js, the jobs that client made; since 2026-11-24) and its
       // "Customer dashboard" (customerboard.js, the tokens); the demo page has the History (the demo login's jobs)
       // and no tokens; /experiment has neither
@@ -229,16 +238,15 @@ async function boot() {
         scope: 'customer',
         client: CLIENT,
         demo: DEMO_PAGE,
-        onContinue: SHOW_DESIGN ? (job) => {
+        onContinue: (!PORTAL_ONLY && SHOW_DESIGN && design) ? (job) => {
           tabs.select('design', false);
           design.continueFrom(job);
         } : null,
       }) : null;
       // The Naam-Nambar Tool (naamnumbertool.js; app/naamnumbertool/ on the server): a team's player list turned into a print-ready roll
-      // layout. Only where the server has it on (/api/config naam_nambar) and the page has its own jobs. For now that
-      // is the demo page alone; a client's page gets it only when the server also says naam_nambar_clients (the
-      // owner, 2026-12-02). Its script is loaded when the tab is first opened.
-      const NAAM = Boolean(config.naam_nambar) && OWN_HISTORY && (!CLIENT || Boolean(config.naam_nambar_clients));
+      // layout. Only where the server has it on (/api/config naam_nambar) and the page has its own jobs. Hidden in
+      // portal-only mode (clients work inside the Illustrator plug-in).
+      const NAAM = !PORTAL_ONLY && Boolean(config.naam_nambar) && OWN_HISTORY && (!CLIENT || Boolean(config.naam_nambar_clients));
       if (NAAM) document.documentElement.classList.add('has-naam');
       let naamTab = null;
       const showNaam = () => {
@@ -252,7 +260,9 @@ async function boot() {
         }
         naamTab.then((tab) => tab.activate()).catch(() => {});
       };
-      const names = ['recreate', ...(SHOW_DESIGN ? ['design'] : []), ...(historyTab ? ['history'] : []), ...(NAAM ? ['naam'] : []), ...(board ? ['tokens'] : [])];
+      const names = PORTAL_ONLY
+        ? [...(board ? ['tokens'] : []), ...(historyTab ? ['history'] : [])]
+        : ['recreate', ...(SHOW_DESIGN ? ['design'] : []), ...(historyTab ? ['history'] : []), ...(NAAM ? ['naam'] : []), ...(board ? ['tokens'] : [])];
       tabs = initTabs((name) => {
         if (board) {
           if (name === 'tokens') board.activate();
@@ -261,7 +271,7 @@ async function boot() {
         if (name === 'history' && historyTab) historyTab.activate();
         if (name === 'naam') showNaam();
       }, names);
-      wireGlobalInput(tabs, recreate, design);
+      if (!PORTAL_ONLY) wireGlobalInput(tabs, recreate, design);
       bootEl.remove();
     } catch (err) {
       replace(bootEl, callout('error', `Something went wrong while starting the app: ${err.message}`));

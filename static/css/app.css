@@ -317,6 +317,9 @@ a { color: var(--accent-text); }
 /* Design from description (Text-to-Design): hidden for now; code kept intact (app.js SHOW_DESIGN). */
 #tab-design { display: none; }
 .has-design #tab-design { display: inline-flex; }
+/* Customer (/client_<slug>) & Demo (/customerep) portal mode: Customer dashboard & History only; web creation tabs hidden. */
+.portal-only #tab-recreate, .portal-only #tab-design, .portal-only #tab-naam { display: none; }
+.portal-only #tab-tokens { order: -1; }
 
 .choices { display: grid; gap: 8px; }
 .choice { position: relative; display: block; cursor: pointer; }
@@ -1164,6 +1167,9 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
 
 /* ---------- "Buy tokens" on a client page (customerboard.js, 2026-11-24): a bKash payment, checked by hand ---------- */
 .modal.buy-dialog { width: min(560px, calc(100vw - 32px)); }
+.plugin-download-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
+.plugin-download-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.plugin-download-ver { font-size: 12px; color: var(--text-3); font-family: var(--font-mono); }
 .buy-steps { display: flex; flex-direction: column; gap: 16px; }
 .buy-packages { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .buy-package {

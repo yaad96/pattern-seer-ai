@@ -513,4 +513,9 @@ export const api = {
     return request('POST', `${NAAM_API}/fonts`, { form });
   },
 
+  /** Latest published Illustrator plug-in package info: {available, version, zip_name, zip_bytes, ...}. */
+  pluginLatest() {
+    return request('GET', '/api/plugin/latest');
+  },
+
 };

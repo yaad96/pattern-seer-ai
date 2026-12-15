@@ -29,6 +29,7 @@ const REASONS = {
 
 export function initCustomerBoard(root, { client }) {
   let data = null;
+  let pluginInfo = null;
   let active = false;
   let seq = 0;
   const openChats = new Set(); // the Design chats opened, kept across reloads
@@ -45,9 +46,13 @@ export function initCustomerBoard(root, { client }) {
     const mine = ++seq;
     setBusy(refreshBtn, true, 'Loading…');
     try {
-      const next = await api.myTokens(client);
+      const [next, latest] = await Promise.all([
+        api.myTokens(client),
+        api.pluginLatest().catch(() => null),
+      ]);
       if (mine !== seq) return;
       data = next;
+      pluginInfo = latest;
       render();
       // tokens were added (a payment verified) or used since the header's chip last looked: it follows at once,
       // not at its next half minute
@@ -153,9 +158,25 @@ export function initCustomerBoard(root, { client }) {
       sub ? h('div', { class: 'dash-tile-sub' }, sub) : null);
   }
 
+  function pluginCard() {
+    if (!pluginInfo || !pluginInfo.available) return null;
+    const bytes = typeof pluginInfo.zip_bytes === 'number' && pluginInfo.zip_bytes > 0 ? pluginInfo.zip_bytes : 0;
+    const size = bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : (bytes ? `${Math.max(1, Math.round(bytes / 1024))} KB` : '');
+    const meta = [pluginInfo.version ? `v${pluginInfo.version}` : '', size].filter(Boolean).join(' · ');
+    return h('section', { class: 'card' },
+      h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'Design Solutions Illustrator plug-in')),
+      h('div', { class: 'card-body' },
+        h('div', { class: 'plugin-download-row' },
+          h('div', { class: 'plugin-download-meta' },
+            h('p', { class: 'hint' }, 'Work directly inside Adobe Illustrator (Windows & Mac).'),
+            meta ? h('span', { class: 'plugin-download-ver', 'data-no-translate': '' }, meta) : null),
+          h('a', { class: 'btn btn-primary', href: '/api/plugin/download', download: pluginInfo.zip_name || '' },
+            icon('download'), 'Download plug-in'))));
+  }
+
   function render() {
     if (!data.enabled) {
-      replace(body, callout('info', 'Tokens are not in use.'));
+      replace(body, pluginCard(), callout('info', 'Tokens are not in use.'));
       return;
     }
     replace(body,
@@ -165,6 +186,7 @@ export function initCustomerBoard(root, { client }) {
         tile('Tokens used', fmtInt(data.used), h('span', null, 'In all')),
         tile('Tokens added', fmtInt(data.added), h('span', null, 'In all')),
         tile('Paid', taka(data.taka), h('span', null, 'In all'))),
+      pluginCard(),
       (data.bkash || []).length ? h('section', { class: 'card' },
         h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'bKash payments')),
         h('div', { class: 'card-body dash-scroll' }, bkash(data.bkash))) : null,
