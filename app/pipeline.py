@@ -34,11 +34,13 @@ from app.imaging import io as imgio
 from app.imaging.eps import (
     combine_eps_files,
     eps_file_size,
+    hybrid_eps,
     is_current_eps,
     physical_size_pt,
     raster_eps,
     vector_to_eps,
 )
+from app.imaging.hybrid import HYBRID_BASE_DPI, build_hybrid
 from app.imaging.palette import dominant_colors
 from app.imaging.upscale import upscale_to_long_edge, upscale_to_size
 from app.imaging.vector_out import vector_to_pdf, vector_to_svg
@@ -1496,7 +1498,7 @@ class JobManager:
         variant = job.variants[index - 1]
         if variant.status != "succeeded":
             raise JobError("This variant has no image yet.", 409)
-        key = req.preset if req.colors is None or req.preset == "raster" else f"{req.preset}-{req.colors}"
+        key = req.preset if req.colors is None or req.preset in ("raster", "hybrid") else f"{req.preset}-{req.colors}"
         existing = variant.vectors.get(key)
         if self._cached(job_id, existing):
             return existing
@@ -1784,7 +1786,7 @@ class JobManager:
         stem, _, rest = filename.rpartition("_")  # e.g. "left_sleeve" + "detailed.eps", "v1" + "standard-24.svg"
         key, _, ext = rest.rpartition(".")
         preset, _, colors = key.partition("-")
-        if f".{ext}" not in EXPORT_SUFFIXES or (preset == "raster" and (ext != "eps" or colors)):
+        if f".{ext}" not in EXPORT_SUFFIXES or (preset in ("raster", "hybrid") and (ext != "eps" or colors)):
             return False
         try:
             req = VectorizeRequest(preset=preset, colors=int(colors) if colors else None)
@@ -1802,7 +1804,7 @@ class JobManager:
 
     async def panel_eps_zip(self, job_id: str, preset: str) -> tuple[str, Path]:
         """(download name, a temporary ZIP file the caller deletes once sent): the EPS of every panel of a panel job
-        at one preset (a vector preset, or raster), plus one EPS with the front, back and sleeve together
+        at one preset (a vector preset, hybrid, or raster), plus one EPS with the front, back and sleeve together
         (combined_layout). Panels without that export get it first, exactly as the per-panel export button makes it."""
         job = self.get(job_id)
         if job is None:
@@ -1906,7 +1908,7 @@ class JobManager:
         path = self.store.file_path(job_id, asset.eps) if asset is not None else None
         if path is None:
             return False
-        if asset.preset != "raster" and asset.layers is None:
+        if asset.preset not in ("raster", "hybrid") and asset.layers is None:
             return False
         with path.open("rb") as fh:
             return is_current_eps(fh.read(4096))
@@ -1935,6 +1937,34 @@ class JobManager:
             eps_name = f"{stem}_raster.eps"
             self.store.write_file(job_id, eps_name, eps)
             return VectorAsset(preset="raster", eps=eps_name, eps_bytes=len(eps))
+        if req.preset == "hybrid":
+            panel_in = variant_print_in(variant)
+            if panel_in:
+                data = self.store.read_file(job_id, variant.raw or "") or self.store.read_file(job_id, variant.png or "")
+            else:
+                data = self.store.read_file(job_id, variant.png or "") or self.store.read_file(job_id, variant.raw or "")
+            if data is None:
+                raise JobError("The PNG for this variant is missing on disk.", 404)
+            img = imgio.decode_model_output(data)
+            base_size = (panel_in[0] * HYBRID_BASE_DPI, panel_in[1] * HYBRID_BASE_DPI) if panel_in else None
+            res = build_hybrid(img, base_size=base_size)
+            del img
+            eps = hybrid_eps(res.base, res.art, width_pt=width_pt, height_pt=height_pt, title=title)
+            eps_name = f"{stem}_hybrid.eps"
+            self.store.write_file(job_id, eps_name, eps)
+            layers_n = len(res.art.layers) if res.art else 0
+            paths_n = res.art.subpath_count if res.art else 0
+            anchors_n = res.art.anchor_count if res.art else 0
+            del res
+            return VectorAsset(
+                preset="hybrid",
+                eps=eps_name,
+                colors=layers_n,
+                paths=paths_n,
+                layers=layers_n,
+                anchors=anchors_n,
+                eps_bytes=len(eps),
+            )
         data = self.store.read_file(job_id, variant.raw or "") or self.store.read_file(job_id, variant.png or "")
         if data is None:
             raise JobError("The image for this variant is missing on disk.", 404)

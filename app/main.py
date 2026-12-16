@@ -176,7 +176,7 @@ class DownloadRequest(BaseModel):
     """What the downloads box asks to be made ready (JobManager.start_download)."""
     kind: Literal["png", "export", "eps-zip", "png-zip"]
     variant: int = Field(0, ge=0, le=64)  # one image: its number (png, export)
-    preset: Literal["", "flat", "standard", "detailed", "raster"] = ""  # export, eps-zip
+    preset: Literal["", "flat", "standard", "detailed", "hybrid", "raster"] = ""  # export, eps-zip
     size: Literal["", "print", "original"] = ""  # png-zip
 
 
@@ -1780,7 +1780,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
         @app.get(api + "/{job_id}/panels-eps.zip")
         async def panels_eps_zip(
-            request: Request, job_id: str, preset: Literal["flat", "standard", "detailed", "raster"] = "detailed"
+            request: Request, job_id: str, preset: Literal["flat", "standard", "detailed", "hybrid", "raster"] = "detailed"
         ) -> FileResponse:
             login_scope(request, job_id)
             if not is_valid_job_id(job_id):

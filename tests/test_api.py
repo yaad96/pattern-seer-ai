@@ -110,8 +110,14 @@ def test_recreate_end_to_end_with_png_and_eps_exports(client):
     body = client.get(f"/files/{job['id']}/{raster['eps']}").content
     assert body.startswith(b"%!PS-Adobe-3.0 EPSF-3.0") and b"/FlateDecode" in body
 
+    hybrid = client.post(f"/api/jobs/{job['id']}/variants/1/vectorize", json={"preset": "hybrid"}).json()
+    assert hybrid["svg"] is None and hybrid["pdf"] is None
+    hbody = client.get(f"/files/{job['id']}/{hybrid['eps']}").content
+    assert hbody.startswith(b"%!PS-Adobe-3.0 EPSF-3.0") and b"/FlateDecode" in hbody
+    assert client.post(f"/api/jobs/{job['id']}/variants/1/vectorize", json={"preset": "hybrid"}).json()["eps"] == hybrid["eps"]
+
     stored = client.get(f"/api/jobs/{job['id']}").json()
-    assert set(stored["variants"][0]["vectors"]) == {"standard", "raster"}
+    assert set(stored["variants"][0]["vectors"]) == {"standard", "raster", "hybrid"}
 
 
 def test_print_upscale_keeps_raw_and_enlarges_final(client):

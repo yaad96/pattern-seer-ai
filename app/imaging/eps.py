@@ -137,8 +137,8 @@ def combine_eps(
     level = 2
     for eps, x, y in parts:
         part_width, part_height, part_level, part_body = _own_eps(eps)
-        if not (all(map(_VECTOR_LINE.fullmatch, part_body)) or _is_raster_body(part_body)):
-            raise ValueError("This is not a vector or raster EPS file written by Jersey HD Studio.")
+        if not (all(map(_VECTOR_LINE.fullmatch, part_body)) or _is_raster_body(part_body) or _is_hybrid_body(part_body)):
+            raise ValueError("This is not a vector, hybrid, or raster EPS file written by Jersey HD Studio.")
         fits = all(math.isfinite(v) for v in (x, y)) and min(x, y) > -0.01
         if not fits or x + part_width > width_pt + 0.01 or y + part_height > height_pt + 0.01:
             raise ValueError("A placed EPS file does not fit on the page.")
@@ -220,6 +220,50 @@ def raster_eps(img: Image.Image, *, width_pt: float, height_pt: float, title: st
     prefix = ("\n".join(head) + "\n").encode("ascii")
     suffix = ("\n" + "\n".join(_PAGE_END) + "\n").encode("ascii")
     return prefix + a85 + b"~>" + suffix
+
+
+def hybrid_eps(
+    base_img: Image.Image,
+    art: VectorArt | None,
+    *,
+    width_pt: float,
+    height_pt: float,
+    title: str = "jersey-design",
+) -> bytes:
+    """Hybrid EPS (LanguageLevel 3): smooth lossless raster base underneath + editable vector layers on top.
+
+    When `art` has no vector layers, falls back cleanly to a standard lossless `raster_eps`.
+    """
+    if art is None or not any(layer.subpaths for layer in art.layers):
+        return raster_eps(base_img, width_pt=width_pt, height_pt=height_pt, title=title)
+    _check_page(width_pt, height_pt)
+    _check_art(art)
+    rgb = flatten_onto_white(base_img)
+    w, h = rgb.size
+    compressed = zlib.compress(rgb.tobytes(), 6)
+    del rgb
+    a85 = _ascii85_bytes(compressed)
+    del compressed
+    head = (
+        *_header_lines(width_pt=width_pt, height_pt=height_pt, title=title, language_level=3),
+        "gsave",
+        f"{_num(width_pt, 4)} {_num(height_pt, 4)} scale",
+        "/DeviceRGB setcolorspace",
+        "/JHSData currentfile /ASCII85Decode filter def",
+        f"{{ << /ImageType 1 /Width {w} /Height {h} /BitsPerComponent 8 /Decode [0 1 0 1 0 1]",
+        f"/ImageMatrix [{w} 0 0 -{h} 0 {h}] /DataSource JHSData /FlateDecode filter >> image",
+        "JHSData flushfile } exec",
+    )
+    sx, sy, ty = _flip_scale(width_pt, height_pt, art.width, art.height)
+    fill_op = "ef" if art.fill_rule == "evenodd" else "f"
+    vec_lines = ["grestore", f"0 {ty} translate {sx} {sy} scale"]
+    for layer in art.layers:
+        if layer.subpaths:
+            vec_lines.extend(_layer_ops(layer, fill_op))
+    prefix = ("\n".join(head) + "\n").encode("ascii")
+    middle = ("\n" + "\n".join(vec_lines) + "\n").encode("ascii")
+    suffix = ("\n".join(_PAGE_END) + "\n").encode("ascii")
+    return prefix + a85 + b"~>" + middle + suffix
 
 
 # ---------------------------------------------------------------------------
@@ -527,6 +571,18 @@ def _is_raster_body(lines: list[str]) -> bool:
     )
 
 
+def _is_hybrid_body(lines: list[str]) -> bool:
+    """True for exactly the body hybrid_eps writes: `gsave` + raster body + `grestore` + vector lines."""
+    if len(lines) < len(_RASTER_HEAD) + 4 or lines[0] != "gsave":
+        return False
+    try:
+        end_raster = lines.index("grestore", 1 + len(_RASTER_HEAD))
+    except ValueError:
+        return False
+    vec_lines = lines[end_raster + 1 :]
+    return bool(vec_lines) and _is_raster_body(lines[1:end_raster]) and all(map(_VECTOR_LINE.fullmatch, vec_lines))
+
+
 def _own_eps(eps: bytes) -> tuple[float, float, int, list[str]]:
     """(width pt, height pt, LanguageLevel, body lines) of an EPS file with the header, prolog and page envelope
     that _document() writes; ValueError otherwise. The body is everything between the page's opening gsave and its
@@ -599,13 +655,16 @@ def _read_eps_header(fh) -> tuple[float, float, int]:
 def _inspect_eps_file(path: Path) -> tuple[float, float, int, int, int]:
     """Validate an EPS file written by this module in O(1) memory; return (w, h, level, body_start, body_end)."""
     not_ours = "This is not an EPS file written by Jersey HD Studio."
-    not_body = "This is not a vector or raster EPS file written by Jersey HD Studio."
+    not_body = "This is not a vector, hybrid, or raster EPS file written by Jersey HD Studio."
     with path.open("rb") as fh:
         width_pt, height_pt, level = _read_eps_header(fh)
         body_start = pos = fh.tell()
         tail: deque[tuple[int, str]] = deque()
         all_vector = True
         raster_ok = True
+        hybrid_state = 0  # 0:gsave, 1:raster_head, 2:a85, 3:grestore, 4:vector_lines, -1:invalid
+        hybrid_head_idx = 0
+        hybrid_has_vec = False
         body_idx = 0
         prev_raster_data: str | None = None
         while raw := fh.readline():
@@ -630,6 +689,27 @@ def _inspect_eps_file(path: Path) -> tuple[float, float, int, int, int]:
                         if prev_raster_data is not None and _ASCII85_LINE.fullmatch(prev_raster_data) is None:
                             raster_ok = False
                         prev_raster_data = body_line
+                if hybrid_state == 0:
+                    hybrid_state = 1 if body_line == "gsave" else -1
+                elif hybrid_state == 1:
+                    if _RASTER_HEAD[hybrid_head_idx].fullmatch(body_line) is not None:
+                        hybrid_head_idx += 1
+                        if hybrid_head_idx == len(_RASTER_HEAD):
+                            hybrid_state = 2
+                    else:
+                        hybrid_state = -1
+                elif hybrid_state == 2:
+                    if body_line.endswith("~>") and _ASCII85_LINE.fullmatch(body_line[:-2]) is not None:
+                        hybrid_state = 3
+                    elif _ASCII85_LINE.fullmatch(body_line) is None:
+                        hybrid_state = -1
+                elif hybrid_state == 3:
+                    hybrid_state = 4 if body_line == "grestore" else -1
+                elif hybrid_state == 4:
+                    if _VECTOR_LINE.fullmatch(body_line) is not None:
+                        hybrid_has_vec = True
+                    else:
+                        hybrid_state = -1
                 body_idx += 1
         if len(tail) != len(_PAGE_END) or tuple(line for _, line in tail) != _PAGE_END:
             raise ValueError(not_ours)
@@ -640,7 +720,8 @@ def _inspect_eps_file(path: Path) -> tuple[float, float, int, int, int]:
             and prev_raster_data.endswith("~>")
             and _ASCII85_LINE.fullmatch(prev_raster_data[:-2]) is not None
         )
-        if not (all_vector or is_raster):
+        is_hybrid = hybrid_state == 4 and hybrid_has_vec
+        if not (all_vector or is_raster or is_hybrid):
             raise ValueError(not_body)
         return width_pt, height_pt, level, body_start, tail[0][0]
 

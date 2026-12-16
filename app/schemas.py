@@ -309,10 +309,10 @@ class PaletteEntry(BaseModel):
 
 
 class VectorAsset(BaseModel):
-    preset: str  # "flat" | "standard" | "detailed" | "raster"
+    preset: str  # "flat" | "standard" | "detailed" | "hybrid" | "raster"
     eps: str  # filename inside the job directory
-    svg: str | None = None  # None for raster EPS
-    pdf: str | None = None  # vector PDF; None for raster EPS and for exports made before colour layers
+    svg: str | None = None  # None for raster and hybrid EPS
+    pdf: str | None = None  # vector PDF; None for raster/hybrid EPS and for exports made before colour layers
     colors: int | None = None  # colour layers (older exports: distinct fill colours)
     paths: int | None = None  # subpaths over all layers (older exports: vtracer shapes)
     layers: int | None = None  # colour layers, one compound path each; None for raster and older exports
@@ -418,5 +418,5 @@ class JobCreated(BaseModel):
 class VectorizeRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    preset: Literal["flat", "standard", "detailed", "raster"] = "standard"
+    preset: Literal["flat", "standard", "detailed", "hybrid", "raster"] = "standard"
     colors: int | None = Field(None, ge=2, le=64)  # override the preset's colour count

@@ -24,9 +24,12 @@ from app.imaging.eps import (
     combine_eps,
     combine_eps_files,
     eps_file_size,
+    hybrid_eps,
+    is_current_eps,
     raster_eps,
     vector_to_eps,
 )
+from app.imaging.hybrid import build_hybrid
 from app.imaging.io import ImageInputError, load_upload
 from app.imaging.layers import ColorLayer, Subpath, VectorArt
 from app.imaging.upscale import STRIP_ROWS, upscale_to_size
@@ -251,6 +254,15 @@ def test_panel_eps_zip_streams_from_disk_and_token_jobs_single_scan(tmp_path, mo
             assert f"jersey-{job_id}-sleeve_flat.eps" in names
             assert f"jersey-{job_id}-combined_panels_flat.eps" in names
 
+        hresp = c.get(f"/api/jobs/{job_id}/panels-eps.zip", params={"preset": "hybrid"})
+        assert hresp.status_code == 200
+        with zipfile.ZipFile(io.BytesIO(hresp.content)) as hzf:
+            hnames = set(hzf.namelist())
+            assert f"jersey-{job_id}-front_hybrid.eps" in hnames
+            assert f"jersey-{job_id}-back_hybrid.eps" in hnames
+            assert f"jersey-{job_id}-sleeve_hybrid.eps" in hnames
+            assert f"jersey-{job_id}-combined_panels_hybrid.eps" in hnames
+
         # Verify /api/tokens/jobs scans store.list_ids() only ONCE across multiple clients + demo.
         store = JobStore(settings.output_dir)
         now = utcnow_iso()
@@ -283,3 +295,85 @@ def test_panel_eps_zip_streams_from_disk_and_token_jobs_single_scan(tmp_path, mo
         assert scan_calls == 1
         ids = {row["id"] for row in tj.json()["jobs"]}
         assert {alpha_job.id, beta_job.id, demo_job.id} <= ids
+
+
+def test_hybrid_gradient_separation_edge_cases_and_combine(tmp_path):
+    # 1. Smooth gradient + crisp dark/crimson stripes -> extracts crisp stripes as vectors, keeps gradient smooth
+    h, w = 320, 240
+    gx = np.linspace(0.0, 1.0, w, dtype=np.float32)[None, :]
+    gy = np.linspace(0.0, 1.0, h, dtype=np.float32)[:, None]
+    arr = np.zeros((h, w, 3), dtype=np.uint8)
+    arr[..., 0] = np.clip((30 + 220 * gx), 0, 255).astype(np.uint8)
+    arr[..., 1] = np.clip((210 - 110 * gy), 0, 255).astype(np.uint8)
+    arr[..., 2] = np.clip((220 - 190 * gx), 0, 255).astype(np.uint8)
+    arr[40:95, 25:215] = (12, 14, 16)       # crisp jet-black horizontal bar
+    arr[140:260, 150:200] = (225, 20, 48)   # crisp crimson vertical stripe
+    grad_stripes = Image.fromarray(arr, mode="RGB")
+
+    res = build_hybrid(grad_stripes, base_size=(240, 320))
+    assert res.art is not None and len(res.art.layers) >= 2
+    assert 0.05 < res.vector_share < 0.60
+    # Inpainted smooth base under the black bar should have been filled with bright gradient (not black!)
+    assert int(np.asarray(res.base)[68, 120].mean()) > 80
+
+    hyb_bytes = hybrid_eps(res.base, res.art, width_pt=120.0, height_pt=160.0, title="hyb-test")
+    assert is_current_eps(hyb_bytes[:4096])
+    assert b"/FlateDecode" in hyb_bytes and b"\ngrestore\n0 " in hyb_bytes and hyb_bytes.endswith(b"%%EOF\n")
+
+    # 2. Pure smooth gradient (zero sharp shapes) -> falls back cleanly to pure lossless raster EPS
+    pure_arr = np.zeros((h, w, 3), dtype=np.uint8)
+    pure_arr[..., 0] = np.clip(40 + 180 * gx, 0, 255).astype(np.uint8)
+    pure_arr[..., 1] = np.clip(60 + 150 * gy, 0, 255).astype(np.uint8)
+    pure_arr[..., 2] = 180
+    pure_res = build_hybrid(Image.fromarray(pure_arr, mode="RGB"))
+    assert pure_res.art is None and pure_res.vector_share == 0.0
+    pure_eps = hybrid_eps(pure_res.base, pure_res.art, width_pt=120.0, height_pt=160.0)
+    assert is_current_eps(pure_eps[:4096]) and pure_eps.endswith(b"%%EOF\n")
+
+    # 3. Edge cases: tiny image, single-color solid image, and RGBA with transparency never crash
+    for edge_im in (
+        Image.new("RGB", (16, 16), (20, 80, 200)),
+        Image.new("RGB", (128, 128), (180, 40, 60)),
+        Image.new("RGBA", (128, 128), (0, 120, 220, 128)),
+    ):
+        er = build_hybrid(edge_im)
+        eb = hybrid_eps(er.base, er.art, width_pt=100.0, height_pt=100.0)
+        assert is_current_eps(eb[:4096]) and eb.endswith(b"%%EOF\n")
+
+    # 3b. Disconnected crisp logo sharing >40% background colour + aspect-ratio centre-crop
+    wb = np.full((300, 200, 3), 255, dtype=np.uint8)
+    yg = np.linspace(20, 110, 150, dtype=np.uint8)[:, None]
+    wb[150:, :, 0] = yg
+    wb[150:, :, 1] = 20
+    wb[150:, :, 2] = 180 - yg
+    wb[195:245, 55:145] = (255, 255, 255)  # crisp white badge inside dark gradient
+    wb_res = build_hybrid(Image.fromarray(wb, mode="RGB"), base_size=(250, 340))
+    assert wb_res.base.size == (250, 340)
+    assert wb_res.art is not None and len(wb_res.art.layers) >= 1
+    assert 0.02 < wb_res.vector_share < 0.25
+    assert abs((wb_res.art.width / wb_res.art.height) - (250 / 340)) < 0.02
+
+    # 4. combine_eps and streaming combine_eps_files accept Hybrid EPS alongside Vector & Raster EPS
+    vec_bytes = vector_to_eps(
+        VectorArt(width=100, height=100, layers=[ColorLayer(rgb=(10, 20, 30), subpaths=[_polygon(50, 50, 20, 8)])]),
+        width_pt=100.0, height_pt=160.0,
+    )
+    hyb_path = tmp_path / "hyb.eps"
+    vec_path = tmp_path / "vec.eps"
+    hyb_path.write_bytes(hyb_bytes)
+    vec_path.write_bytes(vec_bytes)
+    assert eps_file_size(hyb_path) == (120.0, 160.0)
+
+    expected = combine_eps([(hyb_bytes, 0, 0), (vec_bytes, 130, 0)], width_pt=240.0, height_pt=170.0, title="mix")
+    dest = tmp_path / "mix.eps"
+    combine_eps_files([(hyb_path, 0, 0), (vec_path, 130, 0)], dest, width_pt=240.0, height_pt=170.0, title="mix")
+    assert _strip_creation_date(dest.read_bytes()) == _strip_creation_date(expected)
+
+    # Security: stray PostScript operator injected inside a hybrid EPS body is rejected
+    tampered = hyb_bytes.replace(b"\ngrestore\n0 ", b"\ngrestore\nshowpage\n0 ", 1)
+    tampered_path = tmp_path / "tampered.eps"
+    tampered_path.write_bytes(tampered)
+    with pytest.raises(ValueError):
+        combine_eps([(tampered, 0, 0)], width_pt=140.0, height_pt=170.0)
+    with pytest.raises(ValueError):
+        combine_eps_files([(tampered_path, 0, 0)], tmp_path / "bad.eps", width_pt=140.0, height_pt=170.0)
