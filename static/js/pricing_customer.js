@@ -24,6 +24,14 @@ function bnRoundPct(val) {
   return `${toBnDigits(Number.isInteger(r) ? String(r) : r.toFixed(1))}%`;
 }
 
+function fmtBnRate(val) {
+  const r = Math.round(val * 100) / 100;
+  if (Math.abs(r - Math.round(r)) < 0.005) {
+    return `৳${toBnDigits(Math.round(r).toLocaleString('en-IN'))}`;
+  }
+  return `৳${toBnDigits(r.toFixed(2).replace(/0$/, ''))}`;
+}
+
 function approxPanels(tokens, avgTk) {
   if (!tokens || !avgTk || avgTk <= 0) return 0;
   return Math.round(tokens / avgTk);
@@ -52,6 +60,15 @@ function render(m) {
   const j3 = Number(m.job_3_panels) || 0;
   const d2 = j1 > 0 ? Math.max(0, (1 - j2 / (2 * j1)) * 100) : 0;
   const d3 = j1 > 0 ? Math.max(0, (1 - j3 / (3 * j1)) * 100) : 0;
+
+  // Effective Combo token rate: (combo_price - nnt_price) / combo_tokens (e.g. ৳3,000 / 3,000 = ৳1 per token)
+  const comboDelta = (Number(m.combo_price) || 0) - (Number(m.nnt_price) || 0);
+  const tkRate = comboDelta > 0 && Number(m.combo_tokens) > 0 ? comboDelta / Number(m.combo_tokens) : 0;
+  const cost1 = Math.round(j1 * tkRate);
+  const cost2 = Math.round(j2 * tkRate);
+  const cost3 = Math.round(j3 * tkRate);
+  const perPanel2 = Math.round((j2 * tkRate) / 2);
+  const perPanel3 = Math.round((j3 * tkRate) / 3);
 
   const paygPacks = [
     { name: 'স্টার্টার টপ-আপ', tokens: m.payg_starter_tokens, price: m.payg_starter_price },
@@ -127,11 +144,18 @@ function render(m) {
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.combo_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস')),
+    tkRate > 0
+      ? h('div', { class: 'c-rate-ribbon' },
+        h('div', { class: 'c-rate-big' }, `১ টোকেন = মাত্র ${fmtBnRate(tkRate)}!`),
+        h('div', { class: 'c-rate-sub' },
+          `১টি প্যানেল মাত্র ${fmtTaka(cost1, true)} · পুরো জার্সি সেট মাত্র ${fmtTaka(cost2, true)}–${toBnDigits(String(cost3))}`))
+      : null,
     h('div', { class: 'c-plan-device-pill is-accent' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
       h('li', null, h('strong', null, 'নাম-নাম্বার প্রো-এর সব সুবিধা'), ' — আনলিমিটেড টিম লেআউট'),
       h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} প্যাটার্নসিয়ার টোকেন / মাস`),
-        ` (${fmtInt(comboSets, true)}টি ফুল জার্সি সেট বা প্রায় ${fmtInt(comboPanels, true)}টি প্যানেল)`),
+        (comboDelta > 0 ? ` — মাত্র ${fmtTaka(comboDelta, true)} বাড়িয়ে ` : ' ')
+        + `(${fmtInt(comboSets, true)}টি ফুল সেট বা প্রায় ${fmtInt(comboPanels, true)}টি প্যানেল)`),
       h('li', null, 'ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ — এডিটেবল ভেক্টর EPS ও Raster EPS'),
       h('li', null, h('strong', null, 'নিজস্ব ব্র্যান্ডেড কাস্টমার পোর্টাল ফ্রি'), ' (আপনার শপের নাম ও লোগোসহ)'),
       m.combo_rollover > 0
@@ -167,27 +191,34 @@ function render(m) {
 
   // Per-job multi-panel discount (NO Design Message!)
   const jobsSection = h('section', { class: 'c-box' },
-    h('h2', null, 'প্যাটার্নসিয়ার: একসাথে বেশি প্যানেল বানালে টোকেন খরচ আরও কম'),
-    h('p', { class: 'c-box-sub' }, 'একই জবে একসাথে ২টি বা পুরো ৩টি প্যানেল বানালে স্বয়ংক্রিয়ভাবে ডিসকাউন্ট পাবেন:'),
+    h('h2', null, 'প্যাটার্নসিয়ার: একসাথে বেশি প্যানেল বানালে খরচ আরও কম'),
+    h('p', { class: 'c-box-sub' },
+      tkRate > 0
+        ? `কম্বো প্যাকে ১ টোকেন = মাত্র ${fmtBnRate(tkRate)} — একই জবে ২টি বা ৩টি প্যানেল একসাথে বানালে প্রতিটি কাজের আসল খরচ দেখুন:`
+        : 'একই জবে একসাথে ২টি বা পুরো ৩টি প্যানেল বানালে স্বয়ংক্রিয়ভাবে ডিসকাউন্ট পাবেন:'),
     h('div', { class: 'c-jobs-grid' },
       h('div', { class: 'c-job-card' },
         h('div', { class: 'c-job-title' }, '১টি প্যানেল'),
         h('div', { class: 'c-job-tokens' }, `${fmtInt(j1, true)} টোকেন`),
+        tkRate > 0 ? h('div', { class: 'c-job-taka' }, `কম্বোতে মাত্র ${fmtTaka(cost1, true)}`) : null,
         h('div', { class: 'c-job-desc' }, 'যেকোনো একটি — ফ্রন্ট, ব্যাক অথবা স্লিভ')),
       h('div', { class: 'c-job-card' },
         h('div', { class: 'c-job-title' }, 'একসাথে ২টি প্যানেল'),
         h('div', { class: 'c-job-tokens' }, `${fmtInt(j2, true)} টোকেন`),
-        h('div', { class: 'c-job-desc' }, 'যেমন: ফ্রন্ট + স্লিভ বা ফ্রন্ট + আলাদা ব্যাক'),
+        tkRate > 0 ? h('div', { class: 'c-job-taka' }, `মাত্র ${fmtTaka(cost2, true)} (${fmtTaka(perPanel2, true)}/প্যানেল)`) : null,
+        h('div', { class: 'c-job-desc' }, 'ফ্রন্ট + স্লিভ (অথবা কপি ব্যাকসহ ফুল সেট!)'),
         d2 > 0 ? h('span', { class: 'c-job-badge' }, `${bnRoundPct(d2)} সাশ্রয়`) : null),
       h('div', { class: 'c-job-card' },
         h('div', { class: 'c-job-title' }, 'পুরো সেট (৩টি প্যানেল)'),
         h('div', { class: 'c-job-tokens' }, `${fmtInt(j3, true)} টোকেন`),
+        tkRate > 0 ? h('div', { class: 'c-job-taka is-blue' }, `মাত্র ${fmtTaka(cost3, true)} (${fmtTaka(perPanel3, true)}/প্যানেল)`) : null,
         h('div', { class: 'c-job-desc' }, 'ফ্রন্ট + আলাদা ব্যাক + স্লিভ একসাথে'),
         d3 > 0 ? h('span', { class: 'c-job-badge' }, `${bnRoundPct(d3)} সাশ্রয়`) : null),
       h('div', { class: 'c-job-card is-free' },
         h('div', { class: 'c-job-title' }, 'ব্যাক (ফ্রন্টের কপি)'),
         h('div', { class: 'c-job-tokens' }, 'একদম ফ্রি'),
-        h('div', { class: 'c-job-desc' }, 'ব্যাক যদি ফ্রন্টের মতোই হয় — ০ টোকেন!'))),
+        h('div', { class: 'c-job-taka' }, '৳০ · ০ টোকেন!'),
+        h('div', { class: 'c-job-desc' }, 'ব্যাক যদি ফ্রন্টের মতোই হয় — কোনো খরচ নেই!'))),
     h('p', { class: 'c-box-foot' },
       '• কোনো প্যানেল ফেইল করলে ১ টোকেনও কাটা যাবে না — শুধুমাত্র সফল প্যানেলের টোকেনই হিসাব হয়।'));
 
