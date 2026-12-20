@@ -31,6 +31,7 @@ HEX_RE = r"^#[0-9A-Fa-f]{6}$"
 # production panels, in the order a panel job makes and lists them
 PanelName = Literal["front", "back", "sleeve"]
 PANEL_ORDER: tuple[str, ...] = ("front", "back", "sleeve")
+PanelStyle = Literal["standard", "gradient_full", "gradient_base"]
 MIN_CROP = 0.05  # the smallest front crop, as a fraction of the picture's width and height
 
 
@@ -93,6 +94,10 @@ class RecreateOptions(BaseModel):
     # (the owner, 2026-12-06). A full one is drawn whether the reference shows a long sleeve or a short one: a short
     # sleeve's design is then continued down the arm (descriptors.panel_print_in has the two sizes)
     sleeve_length: Literal["half", "full"] = "half"
+    # panels: "standard" (default flat/vector-friendly full panel), "gradient_full" (full panel opened as HD image,
+    # keeping glows/gradients intact without tracing), or "gradient_base" (only smooth base gradients + subtle tonal
+    # fabric texture, removing foreground stripes/blocks so a designer can draw crisp vectors on top in Illustrator)
+    panel_style: PanelStyle = "standard"
     # panels: the AI reference check (labels, and the sleeve's wording). /customerep turns it off: there every panel
     # comes from a box the client drew, and the labels are hidden (saves one text call, about 3 cents, per job)
     reference_check: bool = True

@@ -55,6 +55,7 @@ def panel_line(
     width, height = panel_print_in(panel, opts.sleeve_length)
     return _join([
         f"full-bleed {PANEL_NAMES[panel]} print block", f"{width} x {height} in",
+        "gradient and tonal fabric base only" if opts.panel_style == "gradient_base" else "",
         VISIBILITY_WORDS[visibility] if visibility else "", f"matching the {anchor} panel" if has_front_reference else "",
         *_removed(opts), aspect_ratio,
     ])

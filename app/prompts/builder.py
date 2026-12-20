@@ -232,8 +232,11 @@ def build_panel_prompt(
     `has_front_reference`: Image 2 is a finished body panel to match: the front, or (`anchor` "back", a job without a
     front) the back.
     """
+    is_grad_base = opts.panel_style == "gradient_base"
+    user_tpl = "panel_gradient_base_user.j2" if is_grad_base else "panel_user.j2"
+    sys_tpl = "panel_gradient_base_system.j2" if is_grad_base else "recreate_system.j2"
     user = _render(
-        "panel_user.j2",
+        user_tpl,
         panel=panel,
         panel_name=descriptors.PANEL_NAMES[panel],
         print_size=descriptors.panel_print_in(panel, opts.sleeve_length),
@@ -255,7 +258,7 @@ def build_panel_prompt(
             anchor=anchor,
         ),
     )
-    return PromptPair(system=_render("recreate_system.j2"), user=user)
+    return PromptPair(system=_render(sys_tpl), user=user)
 
 
 def build_reference_check_prompt(opts: RecreateOptions) -> PromptPair:

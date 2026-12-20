@@ -1720,7 +1720,13 @@ class JobManager:
 
     async def _prepare(self, job_id: str, indexes: list[int]) -> None:
         try:
-            for step in ("png", "eps"):  # every print PNG first: they are quick and the PNG ZIP needs them all
+            job0 = self.get(job_id)
+            if job0 is None:
+                return
+            pstyle = (job0.options or {}).get("panel_style", "standard")
+            # Gradient image jobs are opened as HD PNGs directly in Illustrator, so skip heavy background EPS tracing.
+            steps = ("png",) if pstyle in ("gradient_full", "gradient_base") else ("png", "eps")
+            for step in steps:  # every print PNG first: they are quick and the PNG ZIP needs them all
                 for index in indexes:
                     job = self.get(job_id)
                     if job is None:  # deleted meanwhile

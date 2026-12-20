@@ -733,3 +733,45 @@ def test_pricing_pages_and_model_studio_only(tmp_path):
     assert migrated["extra_device_price"] == 1000 and migrated["contact_phone"] == "01700000000"
     assert migrated["fixed_expenses"] == [{"id": "rd", "name": "R&D", "hint": "", "usd": 121.0}]
 
+
+
+def test_panel_style_gradient_modes_and_prompt_selection(tmp_path):
+    from app.prompts import build_panel_prompt
+    from app.schemas import RecreateOptions
+
+    std = build_panel_prompt(
+        RecreateOptions(mode="panels", panels=["front"], panel_style="standard"),
+        panel="front", aspect_ratio="25:34", has_front_reference=False,
+    )
+    gfull = build_panel_prompt(
+        RecreateOptions(mode="panels", panels=["front"], panel_style="gradient_full"),
+        panel="front", aspect_ratio="25:34", has_front_reference=False,
+    )
+    gbase = build_panel_prompt(
+        RecreateOptions(mode="panels", panels=["front"], panel_style="gradient_base"),
+        panel="front", aspect_ratio="25:34", has_front_reference=False,
+    )
+    assert std == gfull  # standard and gradient_full share the exact untouched standard prompt
+    assert gbase != std
+    assert "gradient" in gbase.user.lower() and "tonal" in gbase.user.lower()
+
+    settings = make_settings(tmp_path, prepare_downloads=True)
+    with TestClient(create_app(settings)) as c:
+        for style in ("gradient_full", "gradient_base"):
+            r = c.post(
+                "/api/recreate",
+                files={"image": ("ref.png", jersey_png((200, 260)), "image/png")},
+                data={"options": json.dumps({"mode": "panels", "panels": ["front", "back"], "panel_style": style, "resolution": "1K"})},
+            )
+            assert r.status_code == 202, r.text
+            job_id = r.json()["job_id"]
+            job = wait_for(c, job_id)
+            assert job["status"] == "succeeded", job
+            assert job["options"]["panel_style"] == style
+
+        bad = c.post(
+            "/api/recreate",
+            files={"image": ("ref.png", jersey_png((200, 260)), "image/png")},
+            data={"options": json.dumps({"mode": "panels", "panel_style": "unknown"})},
+        )
+        assert bad.status_code in (400, 422)
