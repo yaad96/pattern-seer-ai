@@ -177,6 +177,7 @@ PAGE_ROUTES = (
     ("GET", re.compile(r"/static/.+")),
     ("GET", re.compile(r"/api/config")),
     ("GET", re.compile(r"/api/plugin/(latest|update|download)")),  # Illustrator plug-in self-update
+    ("GET", re.compile(r"/manuals/(tool1|tool2)(?:\.pdf)?")),  # Bangla HTML & PDF user manuals on Customer dashboard
     ("GET", re.compile(r"/api/tokens/balance")),  # a client page's purse (the demo login just gets "no purse")
     ("GET", re.compile(r"/api/tokens/mine")),  # a client page's "Customer dashboard" tab (likewise)
     ("POST", re.compile(r"/api/pay/requests")),  # "Buy tokens" there: a bKash payment to be checked (client logins)
@@ -292,8 +293,8 @@ PARTNER_ROUTES = (
     # (changing a client's max device limit stays head-admin only).
     ("DELETE", re.compile(r"/api/devices/[a-z0-9_-]+/[0-9a-f]{16,64}")),
     ("POST", re.compile(r"/api/devices/[a-z0-9_-]+/reset")),
-    # Documents tab: live-syncing Bangla user manuals (head admin and partner only).
-    ("GET", re.compile(r"/manuals/(tool1|tool2)")),
+    # Documents tab: live-syncing Bangla HTML & PDF user manuals.
+    ("GET", re.compile(r"/manuals/(tool1|tool2)(?:\.pdf)?")),
     # Dena Paona tab: read-only monthly ledger for partner (edits stay head-admin only).
     ("GET", re.compile(r"/api/dena-paona")),
 )

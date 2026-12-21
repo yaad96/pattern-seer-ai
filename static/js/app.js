@@ -234,11 +234,19 @@ async function boot() {
       // a client page also has its own History (history.js, the jobs that client made; since 2026-11-24) and its
       // "Customer dashboard" (customerboard.js, the tokens); the demo page has the History (the demo login's jobs)
       // and no tokens; /experiment has neither
-      const board = CLIENT ? initCustomerBoard(document.getElementById('panel-tokens'), { client: CLIENT }) : null;
+      const board = CLIENT ? initCustomerBoard(document.getElementById('panel-tokens'), {
+        client: CLIENT,
+        onOpen: (jobId) => {
+          tabs.select('history', false);
+          if (historyTab) historyTab.open(jobId);
+        },
+      }) : null;
       historyTab = OWN_HISTORY ? initHistory(document.getElementById('panel-history'), {
         scope: 'customer',
         client: CLIENT,
         demo: DEMO_PAGE,
+        showDesign: SHOW_DESIGN,
+        allowRetry: !PORTAL_ONLY || DEMO_PAGE,
         onContinue: (!PORTAL_ONLY && SHOW_DESIGN && design) ? (job) => {
           tabs.select('design', false);
           design.continueFrom(job);
@@ -269,7 +277,10 @@ async function boot() {
           if (name === 'tokens') board.activate();
           else board.deactivate();
         }
-        if (name === 'history' && historyTab) historyTab.activate();
+        if (historyTab) {
+          if (name === 'history') historyTab.activate();
+          else historyTab.deactivate();
+        }
         if (name === 'naam') showNaam();
       }, names);
       if (!PORTAL_ONLY) wireGlobalInput(tabs, recreate, design);

@@ -19,6 +19,7 @@ import { createProgress, isActive, statusBadge, watchJob } from './jobs.js';
 import { createCallLog } from './calls.js';
 import { bulletList, cardCost, createResults, customerError, customerWarnings, dotSeparated, jobCostText, modelLabel, renderBrief, specList } from './results.js';
 import { promptBlock } from './settings.js';
+import { onPurse } from './tokens.js';
 import { part } from './tokenviews.js';
 import { callout, closeDialog, confirmDialog, labelTable, loadingRow, openLightbox, segmented, setBusy, showDialog, toast } from './ui.js';
 
@@ -83,7 +84,7 @@ const OPTION_LABELS = {
   back: 'Back', front_crop: 'Front crop', back_crop: 'Back crop', panels: 'Panels',
   sleeve_crop: 'Sleeve crop', reference_check: 'AI reference check',
   front_crop_angle: 'Front crop turned', back_crop_angle: 'Back crop turned', sleeve_crop_angle: 'Sleeve crop turned',
-  sleeve_length: 'Sleeve length',
+  sleeve_length: 'Sleeve length', panel_style: 'Panel style',
 };
 const OPTION_CHOICES = {
   fidelity: [{ value: 'exact', label: 'Exact (same-to-same)' }, { value: 'clean', label: 'Clean up' }],
@@ -92,6 +93,11 @@ const OPTION_CHOICES = {
   brief_writer: [{ value: 'auto', label: 'Automatic' }],
   back: [{ value: 'mirror', label: 'Mirror of the front' }, { value: 'copy', label: 'Copy of the front' }, { value: 'image', label: 'Back picture' }],
   sleeve_length: [{ value: 'half', label: 'Half sleeve' }, { value: 'full', label: 'Full sleeve' }],
+  panel_style: [
+    { value: 'standard', label: 'Normal full design' },
+    { value: 'gradient_full', label: 'Gradient / glow (full HD image)' },
+    { value: 'gradient_base', label: 'Gradient base only (shapes removed)' },
+  ],
 };
 const CATALOG_CHOICES = {
   mode: 'recreate_modes', render_style: 'render_styles', view: 'views', aspect_ratio: 'aspect_ratios',
@@ -134,7 +140,7 @@ function optionRows(options, forClient) {
   const panels = options && options.mode === 'panels';
   // back only means something for panels; panels have a fixed print size and fixed ratios, so their Print size and
   // Aspect ratio values are unused. Variants is hidden in the forms (always 1 since 2026-11-03), so it isn't listed.
-  const panelOnly = (key) => ['back', 'back_crop', 'panels', 'sleeve_crop', 'reference_check', 'back_crop_angle', 'sleeve_crop_angle', 'sleeve_length'].includes(key);
+  const panelOnly = (key) => ['back', 'back_crop', 'panels', 'sleeve_crop', 'reference_check', 'back_crop_angle', 'sleeve_crop_angle', 'sleeve_length', 'panel_style'].includes(key);
   const unusedInPanels = (key) => key === 'print_long_edge' || key === 'aspect_ratio';
   const shown = Object.keys(options || {}).filter((key) => key !== 'variants' && !(forClient && CLIENT_HIDDEN_OPTIONS.has(key))
     && !(TURNED.includes(key) && !options[key]) // a box that was not turned has no line of its own
@@ -147,8 +153,11 @@ function optionRows(options, forClient) {
 
 /** scope: 'studio' (the Supreme dashboard: everything), 'customer' (a page's own History: a client's jobs, or, with
  * `demo`, the demo login's on the demo page) or 'partner' (the Partner dashboard). */
-export function initHistory(root, { onContinue, onDeleted, scope = 'studio', client = '', demo = false } = {}) {
+export function initHistory(root, { onContinue, onDeleted, scope = 'studio', client = '', demo = false, showDesign = true, allowRetry = true } = {}) {
   const state = { kind: '', limit: PAGE, items: [], loaded: false, seq: 0 };
+  let active = false;
+  let lastPurseKey = null;
+  let lastRefreshAt = 0;
   const studio = scope === 'studio';
   const forClient = scope === 'customer';
   const tokensText = (n) => (typeof n === 'number' ? `${fmtInt(n)} tokens` : '');
@@ -163,8 +172,12 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
 
   const filter = segmented({
     legend: 'Show',
-    options: [{ value: '', label: 'All' }, { value: 'recreate', label: 'Recreate' }, { value: 'design', label: 'Design' },
-      ...(tool ? [{ value: 'naam_list', label: 'Player lists' }, { value: 'naam_order', label: 'Print files' }] : [])],
+    options: [
+      { value: '', label: 'All' },
+      { value: 'recreate', label: 'Recreate' },
+      ...(showDesign ? [{ value: 'design', label: 'Design' }] : []),
+      ...(tool ? [{ value: 'naam_list', label: 'Player lists' }, { value: 'naam_order', label: 'Print files' }] : []),
+    ],
     value: '',
     onChange: (value) => {
       state.kind = value;
@@ -188,6 +201,7 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     grid, more);
 
   async function refresh() {
+    lastRefreshAt = Date.now();
     state.seq += 1;
     const mine = state.seq;
     setBusy(refreshBtn, true, 'Refreshing…');
@@ -489,8 +503,8 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
       view.restartClock();
       if (dlg.isConnected) watch();
     };
-    // generating a failed image again costs an AI image: the head admin's and the client's own to do, not the partner's
-    const view = renderDrawer(job, { dlg, title, sub, body, onRetry: scope === 'partner' ? null : onRetry });
+    // generating a failed image again costs an AI image: the head admin's and (outside portal-only web) the client's
+    const view = renderDrawer(job, { dlg, title, sub, body, onRetry: (scope === 'partner' || !allowRetry) ? null : onRetry });
     if (isActive(job.status)) watch();
   }
 
@@ -678,9 +692,26 @@ export function initHistory(root, { onContinue, onDeleted, scope = 'studio', cli
     };
   }
 
+  // Keep History synced when returning from Illustrator or when token balance changes on a client page.
+  const autoRefresh = () => {
+    if (!document.hidden && active && Date.now() - lastRefreshAt > 1000) refresh();
+  };
+  document.addEventListener('visibilitychange', autoRefresh);
+  if (forClient && client) {
+    onPurse((p) => {
+      const key = p ? `${p.balance}:${p.available}` : null;
+      if (lastPurseKey !== null && key !== lastPurseKey) autoRefresh();
+      lastPurseKey = key;
+    });
+  }
+
   return {
     activate() {
+      active = true;
       refresh();
+    },
+    deactivate() {
+      active = false;
     },
     open: openJob, // the dashboard's "Details" button opens the same drawer
   };

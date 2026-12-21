@@ -165,7 +165,7 @@ const BN = new Map(Object.entries({
   'Enter the TrxID exactly as bKash shows it: 8 to 16 letters and digits.': 'bKash যেভাবে দেখায় ঠিক সেভাবে TrxID লিখুন: ৮ থেকে ১৬টি অক্ষর ও সংখ্যা।',
   'Enter the bKash number you paid from as 11 digits, like 01XXXXXXXXX.': 'যে bKash নম্বর থেকে পাঠিয়েছেন তা ১১ সংখ্যায় লিখুন, যেমন 01XXXXXXXXX।',
   'Payment sent. Your tokens are added as soon as your TrxID is verified.': 'পেমেন্ট জমা হয়েছে। আপনার TrxID ভেরিফাই হওয়ার সাথে সাথে টোকেন অ্যাড হয়ে যাবে।',
-  'Cannot reach the server. Check your internet and press Send payment again: it can’t be recorded twice.': 'সার্ভারে পৌঁছানো যাচ্ছে না। ইন্টারনেট সংযোগ দেখে আবার “পেমেন্ট জমা দিন” চাপুন: পেমেন্ট দুবার রেকর্ড হবে না।',
+  'Cannot reach the server. Check your internet and press Send payment again: it can’t be recorded twice.': 'সার্ভারে পৌঁছানো যাচ্ছে না। ইন্টারনেট সংযোগ দেখে আবার “পেমেন্ট জমা দিন” ক্লিক করুন: পেমেন্ট দুবার রেকর্ড হবে না।',
   'Only the client’s own login can send a payment. You can add tokens on the Partner dashboard.': 'শুধু ক্লায়েন্টের নিজের লগইন থেকে পেমেন্ট জমা দেওয়া যায়। আপনি পার্টনার ড্যাশবোর্ডে টোকেন অ্যাড করতে পারেন।',
   "Only a client's own login can send a payment.": 'শুধু ক্লায়েন্টের নিজের লগইন থেকে পেমেন্ট জমা দেওয়া যায়।',
   'bKash payments': 'bKash পেমেন্ট',
@@ -209,12 +209,12 @@ const BN = new Map(Object.entries({
   'Front and back the same': 'ফ্রন্ট আর ব্যাক একই',
   'Use front picture': 'ফ্রন্টের ছবি ইউজ করুন',
   'Use back picture': 'ব্যাকের ছবি ইউজ করুন',
-  'To crop the back from the front picture, press “Use front picture”, or upload a separate picture.': 'ফ্রন্টের ছবি থেকেই ব্যাক ক্রপ করতে “ফ্রন্টের ছবি ইউজ করুন” চাপুন, অথবা আলাদা ছবি আপলোড করুন।',
-  'To crop the sleeve from the front or back picture, press a button above, or upload a separate picture.': 'ফ্রন্ট বা ব্যাকের ছবি থেকে স্লিভ ক্রপ করতে উপরের বাটন চাপুন, অথবা আলাদা ছবি দিন।',
-  'To crop the sleeve from the front picture, press “Use front picture”, or upload a separate picture.': 'ফ্রন্টের ছবি থেকে স্লিভ ক্রপ করতে “ফ্রন্টের ছবি ইউজ করুন” চাপুন, অথবা আলাদা ছবি দিন।',
-  'To crop the sleeve from the back picture, press “Use back picture”, or upload a separate picture.': 'ব্যাকের ছবি থেকে স্লিভ ক্রপ করতে “ব্যাকের ছবি ইউজ করুন” চাপুন, অথবা আলাদা ছবি দিন।',
+  'To crop the back from the front picture, press “Use front picture”, or upload a separate picture.': 'ফ্রন্টের ছবি থেকেই ব্যাক ক্রপ করতে “ফ্রন্টের ছবি ইউজ করুন” ক্লিক করুন, অথবা আলাদা ছবি আপলোড করুন।',
+  'To crop the sleeve from the front or back picture, press a button above, or upload a separate picture.': 'ফ্রন্ট বা ব্যাকের ছবি থেকে স্লিভ ক্রপ করতে উপরের বাটন ক্লিক করুন, অথবা আলাদা ছবি দিন।',
+  'To crop the sleeve from the front picture, press “Use front picture”, or upload a separate picture.': 'ফ্রন্টের ছবি থেকে স্লিভ ক্রপ করতে “ফ্রন্টের ছবি ইউজ করুন” ক্লিক করুন, অথবা আলাদা ছবি দিন।',
+  'To crop the sleeve from the back picture, press “Use back picture”, or upload a separate picture.': 'ব্যাকের ছবি থেকে স্লিভ ক্রপ করতে “ব্যাকের ছবি ইউজ করুন” ক্লিক করুন, অথবা আলাদা ছবি দিন।',
   'Use the previous picture': 'আগের ছবিটি ইউজ করুন',
-  'For this panel from the same picture, press “Use the previous picture” or add it again, then box this panel; or add a new picture and box it.': 'আগের ছবি থেকেই এই প্যানেল চাইলে “আগের ছবিটি ইউজ করুন” চাপুন বা একই ছবি আবার দিন, তারপর এই প্যানেলের অংশটি ক্রপ করুন; অথবা নতুন একটি ছবি দিয়ে ক্রপ করুন।',
+  'For this panel from the same picture, press “Use the previous picture” or add it again, then box this panel; or add a new picture and box it.': 'আগের ছবি থেকেই এই প্যানেল চাইলে “আগের ছবিটি ইউজ করুন” ক্লিক করুন বা একই ছবি আবার দিন, তারপর এই প্যানেলের অংশটি ক্রপ করুন; অথবা নতুন একটি ছবি দিয়ে ক্রপ করুন।',
   'Sleeve picture': 'স্লিভের ছবি',
   'Drop the sleeve picture here': 'স্লিভের ছবি এখানে দিন',
   'Sleeve picture added': 'স্লিভের ছবি যোগ হয়েছে',
@@ -592,7 +592,20 @@ const BN = new Map(Object.entries({
   'This job no longer exists. It may have been deleted.': 'এই কাজটি আর নেই। হয়তো মুছে ফেলা হয়েছে।',
   'Loading history…': 'ইতিহাস লোড হচ্ছে…',
   'Nothing here yet': 'এখানে এখনো কিছু নেই',
-  'Everything you make in Recreate and Design is listed here.': 'রিক্রিয়েট ও ডিজাইনে যা তৈরি করবেন সব এখানে থাকবে।',
+  'Everything you make in Recreate and Design is listed here.': 'আপনার বানানো সব জব এখানে থাকবে।',
+  'Open this job in History': 'হিস্ট্রিতে এই জব দেখুন',
+  'Panel style': 'প্যানেলের ধরন',
+  'Normal full design': 'নরমাল ফুল ডিজাইন',
+  'Normal (editable vector EPS)': 'সাধারণ (এডিটেবল ভেক্টর EPS)',
+  'Gradient / glow (full HD image)': 'গ্রেডিয়েন্ট / গ্লো (সম্পূর্ণ HD ইমেজ)',
+  'Gradient base only (shapes removed)': 'শুধু গ্রেডিয়েন্ট বেস (শেপ ছাড়া)',
+  'User manuals (Bangla)': 'ব্যবহারের গাইড (বাংলা ম্যানুয়াল)',
+  '6-page visual guide': '৬ পৃষ্ঠার ছবিসহ গাইড',
+  'Tool 1': 'টুল ১',
+  'Tool 2': 'টুল ২',
+  'From jersey photo to print-ready HD panels': 'ছবি থেকে প্রিন্ট-রেডি HD প্যানেল বানানোর সম্পূর্ণ গাইড',
+  'Auto name, number, and full team print layout in Illustrator': 'নাম-নাম্বার বসিয়ে পুরো টিমের প্রিন্ট ফাইল বানানোর গাইড',
+  'Read online': 'অনলাইনে পড়ুন',
   'just now': 'এইমাত্র',
   'yesterday': 'গতকাল',
   'Reference check': 'রেফারেন্স চেক',
@@ -1387,7 +1400,10 @@ const observer = new MutationObserver((mutations) => {
 });
 export function setFeatureNames(names) {
   if (!names || typeof names !== 'object') return;
+  const t1Bn = (typeof names.tool1_bn === 'string' && names.tool1_bn.trim()) ? names.tool1_bn.trim() : 'ছবি → HD প্যানেল';
   const t2Bn = (typeof names.tool2_bn === 'string' && names.tool2_bn.trim()) ? names.tool2_bn.trim() : 'প্যানেল → ফুল টিম প্রিন্ট';
+  BN.set('Recreate', t1Bn);
+  BN.set('Recreate from image', t1Bn);
   BN.set('Naam-Nambar Tool', t2Bn);
   BN.set('Naam-Nambar Tool: player list read', `${t2Bn}: প্লেয়ার লিস্ট পড়া`);
   BN.set('Naam-Nambar Tool: print file', `${t2Bn}: প্রিন্ট ফাইল`);

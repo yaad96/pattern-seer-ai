@@ -78,6 +78,10 @@ export function createDocumentsTab() {
       target: '_blank',
       rel: 'noopener',
     }, icon('external'), 'Open manual');
+    const pdfLink = h('a', {
+      class: 'btn',
+      href: `/manuals/${key}.pdf?download=1`,
+    }, icon('download'), 'Download PDF');
     const dlLink = h('a', {
       class: 'btn',
       href: `/manuals/${key}?download=1`,
@@ -85,7 +89,7 @@ export function createDocumentsTab() {
     return card(`${titleEn} — User Manual`, [
       h('p', { class: 'hint' }, summary),
       h('div', { style: { display: 'flex', gap: '8px', 'flex-wrap': 'wrap', 'margin-top': '12px' } },
-        openLink, dlLink),
+        openLink, pdfLink, dlLink),
     ], { note: titleBn });
   }
 
@@ -166,7 +170,7 @@ export function createDenaPaonaTab() {
   function parseUsd(input, label) {
     const raw = input.value.trim();
     if (raw === '') return { ok: true, value: 0 };
-    if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+    if (!/^(?:\d+(?:\.\d{1,2})?|\.\d{1,2})$/.test(raw)) {
       return { ok: false, error: `${label} must be a non-negative USD amount (up to 2 decimal places).` };
     }
     const n = Number(raw);

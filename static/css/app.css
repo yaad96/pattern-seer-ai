@@ -1192,6 +1192,62 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
 .plugin-download-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; }
 .plugin-download-meta { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
 .plugin-download-ver { font-size: 12px; color: var(--text-3); font-family: var(--font-mono); }
+
+/* ---------- Customer Dashboard Bangla User Manuals card (customerboard.js) ---------- */
+.manuals-card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; }
+.manuals-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 14px; }
+.manual-tile {
+  display: flex; flex-direction: column; gap: 10px; padding: 16px 18px;
+  border-radius: var(--radius-l); border: 1.5px solid var(--border-strong);
+  background: var(--surface-2); transition: transform 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+.manual-tile:hover { transform: translateY(-2px); box-shadow: var(--shadow-2); }
+.manual-tile.is-tool1 { border-color: rgba(37, 99, 235, 0.35); background: linear-gradient(160deg, rgba(37, 99, 235, 0.08) 0%, var(--surface) 60%); }
+.manual-tile.is-tool2 { border-color: rgba(5, 150, 105, 0.35); background: linear-gradient(160deg, rgba(5, 150, 105, 0.08) 0%, var(--surface) 60%); }
+.manual-tile-head { display: flex; align-items: center; gap: 12px; }
+.manual-tile-icon {
+  flex: none; width: 40px; height: 40px; border-radius: 12px;
+  display: inline-flex; align-items: center; justify-content: center; color: #fff;
+}
+.manual-tile-icon .icon { width: 20px; height: 20px; }
+.manual-tile.is-tool1 .manual-tile-icon { background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%); box-shadow: 0 4px 12px rgba(37, 99, 235, 0.32); }
+.manual-tile.is-tool2 .manual-tile-icon { background: linear-gradient(135deg, #059669 0%, #047857 100%); box-shadow: 0 4px 12px rgba(5, 150, 105, 0.32); }
+.manual-tile-heading { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.manual-tile-tag { font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-3); }
+.manual-tile.is-tool1 .manual-tile-tag { color: #2563eb; }
+.manual-tile.is-tool2 .manual-tile-tag { color: #059669; }
+.manual-tile-title { margin: 0; font-size: 16px; font-weight: 700; color: var(--text); line-height: 1.25; }
+.manual-tile-desc { margin: 0; font-size: 13px; color: var(--text-2); line-height: 1.45; }
+.manual-tile-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: auto; padding-top: 4px; }
+.btn-manual {
+  flex: 1 1 132px; justify-content: center; gap: 7px; min-height: 40px; padding: 8px 14px;
+  border-radius: 10px; font-weight: 700; font-size: 13.5px; letter-spacing: 0.01em;
+  color: #fff; border: 1px solid transparent; text-decoration: none;
+  transition: transform 0.14s ease, box-shadow 0.14s ease, filter 0.14s ease;
+}
+.btn-manual:hover { color: #fff; transform: translateY(-1px); filter: brightness(1.06); }
+.btn-manual:active { transform: translateY(0); filter: brightness(0.97); }
+.btn-manual-open.is-tool1 {
+  background: linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%);
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.38);
+}
+.btn-manual-open.is-tool1:hover { box-shadow: 0 6px 18px rgba(37, 99, 235, 0.48); }
+.btn-manual-open.is-tool2 {
+  background: linear-gradient(135deg, #059669 0%, #047857 100%);
+  box-shadow: 0 4px 14px rgba(5, 150, 105, 0.38);
+}
+.btn-manual-open.is-tool2:hover { box-shadow: 0 6px 18px rgba(5, 150, 105, 0.48); }
+.btn-manual-pdf {
+  background: linear-gradient(135deg, #ef4444 0%, #dc2626 100%);
+  box-shadow: 0 4px 14px rgba(220, 38, 38, 0.36);
+}
+.btn-manual-pdf:hover { box-shadow: 0 6px 18px rgba(220, 38, 38, 0.48); }
+@media (prefers-color-scheme: dark) {
+  .manual-tile.is-tool1 { border-color: rgba(96, 165, 250, 0.38); background: linear-gradient(160deg, rgba(37, 99, 235, 0.16) 0%, var(--surface) 65%); }
+  .manual-tile.is-tool2 { border-color: rgba(52, 211, 153, 0.38); background: linear-gradient(160deg, rgba(5, 150, 105, 0.16) 0%, var(--surface) 65%); }
+  .manual-tile.is-tool1 .manual-tile-tag { color: #60a5fa; }
+  .manual-tile.is-tool2 .manual-tile-tag { color: #34d399; }
+}
 .buy-steps { display: flex; flex-direction: column; gap: 16px; }
 .buy-packages { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 10px; }
 .buy-package {

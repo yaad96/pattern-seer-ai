@@ -8,7 +8,7 @@
  * waits, listed here, until the head admin or the partner has checked it: the tokens are added, or it is rejected
  * with a reason. While no number or package is set, the button only says buying is coming.
  */
-import { api, newRequestId } from './api.js';
+import { api, getConfig, newRequestId } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt } from './dom.js';
 import { jobsTable, pricesParts } from './tokenviews.js';
 import { onPurse, purse, refreshPurse } from './tokens.js';
@@ -27,7 +27,7 @@ const REASONS = {
   used: 'This TrxID was already used.',
 };
 
-export function initCustomerBoard(root, { client }) {
+export function initCustomerBoard(root, { client, onOpen = null }) {
   let data = null;
   let pluginInfo = null;
   let active = false;
@@ -178,9 +178,61 @@ export function initCustomerBoard(root, { client }) {
             icon('download'), 'Download plug-in'))));
   }
 
+  function manualsCard() {
+    const cfg = getConfig() || {};
+    const fn = cfg.feature_names || {};
+    const t1 = (typeof fn.tool1_bn === 'string' && fn.tool1_bn.trim()) || 'ছবি → HD প্যানেল';
+    const t2 = (typeof fn.tool2_bn === 'string' && fn.tool2_bn.trim()) || 'প্যানেল → ফুল টিম প্রিন্ট';
+
+    const tileCard = ({ key, cls, ic, tag, title, desc, pdfName }) => h('div', { class: ['manual-tile', cls] },
+      h('div', { class: 'manual-tile-head' },
+        h('span', { class: 'manual-tile-icon', 'aria-hidden': 'true' }, icon(ic)),
+        h('div', { class: 'manual-tile-heading' },
+          h('span', { class: 'manual-tile-tag' }, tag),
+          h('h4', { class: 'manual-tile-title', 'data-no-translate': '' }, title))),
+      h('p', { class: 'manual-tile-desc' }, desc),
+      h('div', { class: 'manual-tile-actions' },
+        h('a', {
+          class: ['btn', 'btn-manual', 'btn-manual-open', cls],
+          href: `/manuals/${key}`,
+          target: '_blank',
+          rel: 'noopener',
+        }, icon('eye'), 'Read online'),
+        h('a', {
+          class: ['btn', 'btn-manual', 'btn-manual-pdf'],
+          href: `/manuals/${key}.pdf?download=1`,
+          download: pdfName,
+        }, icon('download'), 'Download PDF')));
+
+    return h('section', { class: 'card manuals-card' },
+      h('div', { class: 'card-header manuals-card-head' },
+        h('h3', { class: 'card-title' }, 'User manuals (Bangla)'),
+        h('span', { class: 'badge badge-accent' }, '6-page visual guide')),
+      h('div', { class: 'card-body' },
+        h('div', { class: 'manuals-grid' },
+          tileCard({
+            key: 'tool1',
+            cls: 'is-tool1',
+            ic: 'sparkles',
+            tag: 'Tool 1',
+            title: t1,
+            desc: 'From jersey photo to print-ready HD panels',
+            pdfName: 'image_to_hd_panel_manual_bn.pdf',
+          }),
+          tileCard({
+            key: 'tool2',
+            cls: 'is-tool2',
+            ic: 'jersey',
+            tag: 'Tool 2',
+            title: t2,
+            desc: 'Auto name, number, and full team print layout in Illustrator',
+            pdfName: 'panel_to_full_team_print_manual_bn.pdf',
+          }))));
+  }
+
   function render() {
     if (!data.enabled) {
-      replace(body, pluginCard(), callout('info', 'Tokens are not in use.'));
+      replace(body, pluginCard(), manualsCard(), callout('info', 'Tokens are not in use.'));
       return;
     }
     replace(body,
@@ -191,6 +243,7 @@ export function initCustomerBoard(root, { client }) {
         tile('Tokens added', fmtInt(data.added), h('span', null, 'In all')),
         tile('Paid', taka(data.taka), h('span', null, 'In all'))),
       pluginCard(),
+      manualsCard(),
       (data.bkash || []).length ? h('section', { class: 'card' },
         h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'bKash payments')),
         h('div', { class: 'card-body dash-scroll' }, bkash(data.bkash))) : null,
@@ -200,7 +253,7 @@ export function initCustomerBoard(root, { client }) {
           h('p', { class: 'hint' }, 'A panel that fails is free; making it again is charged only when it works.'))),
       h('section', { class: 'card' },
         h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'Token use')),
-        h('div', { class: 'card-body dash-scroll' }, jobsTable(data.jobs, { openChats }) || h('div', { class: 'empty' },
+        h('div', { class: 'card-body dash-scroll' }, jobsTable(data.jobs, { openChats, onOpen }) || h('div', { class: 'empty' },
           h('p', { class: 'empty-title' }, 'No jobs yet'),
           h('p', { class: 'empty-text' }, 'Your jobs appear here with the tokens each one used.')))),
       h('section', { class: 'card' },

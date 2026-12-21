@@ -83,6 +83,10 @@ MANUAL_FILES: dict[str, str] = {
     "tool1": "image_to_hd_panel_manual_bn.html",
     "tool2": "panel_to_full_team_print_manual_bn.html",
 }
+MANUAL_PDF_FILES: dict[str, str] = {
+    "tool1": "image_to_hd_panel_manual_bn.pdf",
+    "tool2": "panel_to_full_team_print_manual_bn.pdf",
+}
 
 MEDIA_TYPES = {
     ".png": "image/png",
@@ -1095,6 +1099,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise HTTPException(404, "No such client.")
         since = since_of(days)
         rows, entries = await client_rows(slug, since)
+        for more in token_rows:
+            rows += await asyncio.to_thread(more, slug, since)
+        if token_rows:
+            rows.sort(key=lambda r: r["id"], reverse=True)
         in_period = [e for e in entries if not since or e.get("at", "") >= since]
         return JSONResponse({
             "enabled": book.enabled, **board_flags(request), "days": days,
@@ -2046,17 +2054,17 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             # (a client login keeps the #tab when it came from its page); the studio login goes back where it was
             target = _safe_next(next)
             client = client_of(role)
+            target_path = target.split("#", 1)[0].split("?", 1)[0]
+            manual_target = target_path.startswith("/manuals/") and partner_allows("GET", target_path)
             if role == "demo":
-                target = "/customerep"
+                if not manual_target:
+                    target = "/customerep"
             elif role == "partner":
-                target_path = target.split("#", 1)[0].split("?", 1)[0]
-                if not (
-                    target_path in (PARTNER_PAGE, "/client-dashboard")
-                    or (target_path.startswith("/manuals/") and partner_allows("GET", target_path))
-                ):
+                if not (target_path in (PARTNER_PAGE, "/client-dashboard") or manual_target):
                     target = PARTNER_PAGE
             elif client is not None and getattr(brand_for_path(clients, target), "slug", None) != client:
-                target = f"/client_{client}"
+                if not manual_target:
+                    target = f"/client_{client}"
             response = RedirectResponse(target, status_code=303)
             response.set_cookie(
                 SESSION_COOKIE,
@@ -2336,10 +2344,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             raise limited_refusal(request)
         return feature_names.reset()
 
+    @app.get("/manuals/{key}.pdf", include_in_schema=False)
+    async def manual_pdf(key: str, download: bool = False) -> FileResponse:
+        """6-page A4 Bangla PDF user manuals for Customer, Partner, and Supreme dashboards."""
+        filename = MANUAL_PDF_FILES.get(key)
+        if not filename:
+            raise HTTPException(404, "Manual PDF not found.")
+        path = MANUALS_DIR / filename
+        if not path.is_file():
+            raise HTTPException(404, "Manual PDF file is not available on this server.")
+        headers = {"Cache-Control": "no-cache"}
+        if download:
+            return FileResponse(path, media_type="application/pdf", filename=filename, headers=headers)
+        return FileResponse(path, media_type="application/pdf", headers=headers)
+
     @app.get("/manuals/{key}", include_in_schema=False)
-    async def manual_document(request: Request, key: str, download: bool = False) -> FileResponse:
-        """Live-syncing Bangla HTML user manuals for the Supreme and Partner dashboards (Documents tab)."""
-        studio_or_partner(request)
+    async def manual_document(key: str, download: bool = False) -> FileResponse:
+        """Live-syncing Bangla HTML user manuals for Customer, Partner, and Supreme dashboards."""
         filename = MANUAL_FILES.get(key)
         if not filename:
             raise HTTPException(404, "Manual not found.")

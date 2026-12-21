@@ -848,7 +848,7 @@ def test_feature_names_live_sync_and_auth(tmp_path) -> None:
 
 
 def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
-    """Manuals in Documents tab are accessible only to Head Admin and Partner, never clients/demo/logged-out/closed."""
+    """Bangla HTML & PDF manuals are accessible to signed-in clients, demo, partner, and Head Admin; never logged-out or closed."""
     import app.main as main_mod
 
     manuals_dir = tmp_path / "manuals"
@@ -859,6 +859,8 @@ def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
     (manuals_dir / "panel_to_full_team_print_manual_bn.html").write_text(
         "<!doctype html><html><body data-manual-key=\"tool2_bn\">Tool2 Manual</body></html>", encoding="utf-8"
     )
+    (manuals_dir / "image_to_hd_panel_manual_bn.pdf").write_bytes(b"%PDF-1.4\nTool1 PDF\n%%EOF\n")
+    (manuals_dir / "panel_to_full_team_print_manual_bn.pdf").write_bytes(b"%PDF-1.4\nTool2 PDF\n%%EOF\n")
     monkeypatch.setattr(main_mod, "MANUALS_DIR", manuals_dir)
 
     settings = make_settings(
@@ -868,23 +870,64 @@ def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
         partner_password="partner-secret",
     )
     with TestClient(create_app(settings)) as c:
-        # Unauthenticated redirects to login
+        # Unauthenticated redirects to login for both HTML and PDF manuals
         r = c.get("/manuals/tool1", follow_redirects=False)
         assert r.status_code == 303
         assert r.headers["location"] == "/login?next=%2Fmanuals%2Ftool1"
+        r_pdf = c.get("/manuals/tool1.pdf", follow_redirects=False)
+        assert r_pdf.status_code == 303
+        assert r_pdf.headers["location"] == "/login?next=%2Fmanuals%2Ftool1.pdf"
 
-        # Demo login blocked from manuals
-        assert c.post("/login", data={"username": "demo", "password": "demo-secret"}, follow_redirects=False).status_code == 303
-        r_demo = c.get("/manuals/tool1", follow_redirects=False)
-        assert r_demo.status_code == 303
-        assert r_demo.headers["location"] == "/customerep"
-
-        # Client login routes never allow /manuals/*
+        # Client login routes allow both HTML and PDF manuals (and block unknown keys)
         from app.security import _allows, client_routes
-        assert not _allows(client_routes("amfg"), "GET", "/manuals/tool1")
-        assert not _allows(client_routes("amfg"), "GET", "/manuals/tool2")
+        assert _allows(client_routes("amfg"), "GET", "/manuals/tool1")
+        assert _allows(client_routes("amfg"), "GET", "/manuals/tool2")
+        assert _allows(client_routes("amfg"), "GET", "/manuals/tool1.pdf")
+        assert _allows(client_routes("amfg"), "GET", "/manuals/tool2.pdf")
+        assert not _allows(client_routes("amfg"), "GET", "/manuals/other")
+        assert not _allows(client_routes("amfg"), "GET", "/manuals/other.pdf")
+
+        # Demo login can open HTML and download PDF manuals, and unknown keys redirect to /customerep
+        assert c.post("/login", data={"username": "demo", "password": "demo-secret"}, follow_redirects=False).status_code == 303
+        d1 = c.get("/manuals/tool1")
+        assert d1.status_code == 200
+        assert "Tool1 Manual" in d1.text
+        d2_pdf = c.get("/manuals/tool2.pdf?download=1")
+        assert d2_pdf.status_code == 200
+        assert d2_pdf.headers["content-type"] == "application/pdf"
+        assert "attachment" in d2_pdf.headers.get("content-disposition", "")
+        assert "panel_to_full_team_print_manual_bn.pdf" in d2_pdf.headers.get("content-disposition", "")
+        assert d2_pdf.content.startswith(b"%PDF-1.4")
+        d_bad = c.get("/manuals/other", follow_redirects=False)
+        assert d_bad.status_code == 303
+        assert d_bad.headers["location"] == "/customerep"
+
+        # Real customer login can open both HTML and PDF manuals on Customer Dashboard
+        assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
+        mk = c.post(
+            "/api/clients",
+            data={"name": "Manual Shop", "phone": "01711001100", "slug": "manualshop"},
+            files={"logo": ("logo.png", jersey_png((200, 200)), "image/png")},
+        )
+        assert mk.status_code == 201, mk.text
+        cred = mk.json()["client"]
+        c.cookies.clear()
+        cl_next = c.post(
+            "/login",
+            data={"username": cred["username"], "password": cred["password"], "next": "/manuals/tool1.pdf"},
+            follow_redirects=False,
+        )
+        assert cl_next.status_code == 303
+        assert cl_next.headers["location"] == "/manuals/tool1.pdf"
+        assert c.get("/manuals/tool1").status_code == 200
+        cl_pdf = c.get("/manuals/tool1.pdf")
+        assert cl_pdf.status_code == 200
+        assert cl_pdf.headers["content-type"] == "application/pdf"
+        assert "attachment" not in cl_pdf.headers.get("content-disposition", "")
+        assert c.get("/manuals/other.pdf", follow_redirects=False).status_code == 303
 
         # Partner login preserves direct manual bookmark (?next=/manuals/tool1) and rejects non-page redirects
+        c.cookies.clear()
         p_next = c.post(
             "/login",
             data={"username": "partner", "password": "partner-secret", "next": "/manuals/tool1"},
@@ -907,7 +950,7 @@ def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
         assert p_api.status_code == 303
         assert p_api.headers["location"] == "/partner-dashboard"
 
-        # Partner login can open both manuals inline and download HTML, but not unknown keys
+        # Partner login can open both manuals inline and download HTML or PDF, but not unknown keys
         p1 = c.get("/manuals/tool1")
         assert p1.status_code == 200
         assert "text/html" in p1.headers["content-type"]
@@ -920,31 +963,43 @@ def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
         assert "panel_to_full_team_print_manual_bn.html" in p2_dl.headers.get("content-disposition", "")
         assert "Tool2 Manual" in p2_dl.text
 
+        p1_pdf = c.get("/manuals/tool1.pdf?download=1")
+        assert p1_pdf.status_code == 200
+        assert p1_pdf.headers["content-type"] == "application/pdf"
+        assert "image_to_hd_panel_manual_bn.pdf" in p1_pdf.headers.get("content-disposition", "")
+
         p_bad = c.get("/manuals/other", follow_redirects=False)
         assert p_bad.status_code == 303
         assert p_bad.headers["location"] == "/partner-dashboard"
 
-        # Head Admin (studio) can open both manuals, gets 404 on unknown key
+        # Head Admin (studio) can open both HTML & PDF manuals, gets 404 on unknown key
         assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
         assert c.get("/manuals/tool1").status_code == 200
         assert c.get("/manuals/tool2").status_code == 200
+        assert c.get("/manuals/tool1.pdf").status_code == 200
+        assert c.get("/manuals/tool2.pdf").status_code == 200
         assert c.get("/manuals/other").status_code == 404
+        assert c.get("/manuals/other.pdf").status_code == 404
 
-        # Close site: studio still gets 200, partner login & existing partner cookie both get 404
+        # Close site: studio still gets 200, partner & client both get 404
         assert c.post("/api/admin/site", json={"closed": True}).status_code == 200
         assert c.get("/manuals/tool1").status_code == 200
+        assert c.get("/manuals/tool1.pdf").status_code == 200
         assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 404
         from app.security import SESSION_COOKIE, make_session
         c.cookies.clear()
         c.cookies.set(SESSION_COOKIE, make_session(settings, "partner"))
         assert c.get("/manuals/tool1").status_code == 404
+        assert c.get("/manuals/tool1.pdf").status_code == 404
 
         # Reopen site and verify missing manual file yields 404 cleanly
         c.cookies.clear()
         assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
         assert c.post("/api/admin/site", json={"closed": False}).status_code == 200
         (manuals_dir / "image_to_hd_panel_manual_bn.html").unlink()
+        (manuals_dir / "image_to_hd_panel_manual_bn.pdf").unlink()
         assert c.get("/manuals/tool1").status_code == 404
+        assert c.get("/manuals/tool1.pdf").status_code == 404
 
 
 def test_prospective_clients_lifecycle_and_enforcement(tmp_path) -> None:

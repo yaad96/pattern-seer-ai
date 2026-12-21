@@ -47,12 +47,17 @@ export function withoutModel(stage) {
  * again; resolves once the server has accepted), customer (the client demo page: no model names or costs), noCost
  * (the Partner dashboard's History: everything but what an image cost at the API).
  */
+const isImageOnlyPanelJob = (job) => Boolean(
+  job && job.kind === 'recreate' && job.options && job.options.panel_style === 'gradient_base'
+);
+
 export function createResults(job, options) {
   const opts = options || {};
   const grid = h('div', { class: ['variant-grid', opts.compact && 'is-compact'] });
   // Jobs with a front, back and sleeve also get those three together in one EPS (older 5-panel jobs do not).
   const combined = ['front', 'back', 'sleeve'].every((p) => job.variants.some((v) => v.panel === p));
-  const zip = job.variants.some((v) => v.panel) ? createPanelZips(job.id, combined, opts.customer) : null;
+  const hideVectors = Boolean(opts.customer && isImageOnlyPanelJob(job));
+  const zip = job.variants.some((v) => v.panel) ? createPanelZips(job.id, combined, opts.customer, hideVectors) : null;
   const cards = new Map();
   let parent = opts.activeParent || null;
   function update(next) {
@@ -96,13 +101,13 @@ const PNG_ZIP = [
   ['original', 'Original size (as the AI made it)', 'All panels: PNG (original size)'],
 ];
 
-function createPanelZips(jobId, combined, customer) {
+function createPanelZips(jobId, combined, customer, hideEps = false) {
   const start = (kind, items, param) => (value) => startDownload({
     jobId, what: { kind: `${kind}-zip`, [param]: value }, title: items.find((item) => item[0] === value)[2], url: zipUrl(jobId, kind, value),
   });
   const menus = [
-    createZipMenu('eps', 'Download all panel eps zip (detailed)', EPS_ZIP, start('eps', EPS_ZIP, 'preset'),
-      combined ? 'Each ZIP has every panel\'s EPS, plus one EPS with the front, back and sleeve together.' : null),
+    ...(hideEps ? [] : [createZipMenu('eps', 'Download all panel eps zip (detailed)', EPS_ZIP, start('eps', EPS_ZIP, 'preset'),
+      combined ? 'Each ZIP has every panel\'s EPS, plus one EPS with the front, back and sleeve together.' : null)]),
     // the customer page offers the print size only (no original-size PNGs there)
     createZipMenu('png', 'Download all panel png zip', customer ? PNG_ZIP.slice(0, 1) : PNG_ZIP, start('png', PNG_ZIP, 'size'),
       customer ? 'Every panel at its 3XL print size at 300 dpi (big files).'
@@ -299,7 +304,8 @@ function createVariantCard(index, opts, label) {
       : null;
     const viewSwitch = compareSrc ? h('div', { class: 'view-switch variant-actions', role: 'group', 'aria-label': `${title} view` }, resultBtn, compareBtn) : null;
 
-    const vectors = createVectorPanel(id, v, {
+    const hideVectors = Boolean(opts.customer && isImageOnlyPanelJob(job));
+    const vectors = hideVectors ? null : createVectorPanel(id, v, {
       open: opts.vectorsOpen,
       title,
       onPreview(asset) {
@@ -353,7 +359,7 @@ function createVariantCard(index, opts, label) {
             ? h('a', { class: 'btn btn-sm', href: fileUrl(id, v.raw, true), download: '', title: 'The image exactly as the model returned it' }, 'Original size PNG')
             : null,
           refineBtn),
-        vectors.el,
+        vectors ? vectors.el : null,
         v.model_text && !opts.customer ? h('details', { class: 'model-notes' }, h('summary', null, 'Model notes'), h('p', null, v.model_text)) : null),
     ]);
     setView('result');
