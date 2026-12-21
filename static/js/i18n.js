@@ -1333,11 +1333,20 @@ function translateAttrs(el) {
   }
 }
 
+const nodeOrigin = new WeakMap();
+
+function translateTextNode(node) {
+  const kept = nodeOrigin.get(node);
+  const src = kept && node.nodeValue === kept.out ? kept.en : node.nodeValue;
+  const next = tr(src);
+  if (next !== src || kept) nodeOrigin.set(node, { en: src, out: next });
+  if (next !== node.nodeValue) node.nodeValue = next;
+}
+
 function translateChild(node, skipText) {
   if (node.nodeType === Node.TEXT_NODE) {
     if (skipText) return;
-    const next = tr(node.nodeValue);
-    if (next !== node.nodeValue) node.nodeValue = next;
+    translateTextNode(node);
     return;
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -1350,8 +1359,7 @@ function translateChild(node, skipText) {
 function translateTree(node) {
   if (node.nodeType === Node.TEXT_NODE) {
     if (skipped(node.parentElement)) return;
-    const next = tr(node.nodeValue);
-    if (next !== node.nodeValue) node.nodeValue = next;
+    translateTextNode(node);
     return;
   }
   if (node.nodeType !== Node.ELEMENT_NODE) return;
@@ -1380,11 +1388,11 @@ const observer = new MutationObserver((mutations) => {
 export function setFeatureNames(names) {
   if (!names || typeof names !== 'object') return;
   const t2Bn = (typeof names.tool2_bn === 'string' && names.tool2_bn.trim()) ? names.tool2_bn.trim() : 'প্যানেল → ফুল টিম প্রিন্ট';
-  EXACT['Naam-Nambar Tool'] = t2Bn;
-  EXACT['Naam-Nambar Tool: player list read'] = `${t2Bn}: প্লেয়ার লিস্ট পড়া`;
-  EXACT['Naam-Nambar Tool: print file'] = `${t2Bn}: প্রিন্ট ফাইল`;
-  EXACT['Naam-Nambar Tool: made in Illustrator'] = `${t2Bn}: Illustrator-এ বানানো`;
-  translateTree(document.body);
+  BN.set('Naam-Nambar Tool', t2Bn);
+  BN.set('Naam-Nambar Tool: player list read', `${t2Bn}: প্লেয়ার লিস্ট পড়া`);
+  BN.set('Naam-Nambar Tool: print file', `${t2Bn}: প্রিন্ট ফাইল`);
+  BN.set('Naam-Nambar Tool: made in Illustrator', `${t2Bn}: Illustrator-এ বানানো`);
+  if (document.body) translateTree(document.body);
   observer.takeRecords();
 }
 

@@ -786,10 +786,11 @@ def test_feature_names_live_sync_and_auth(tmp_path) -> None:
         partner_password="partner-secret",
     )
     with TestClient(create_app(settings)) as c:
-        # Public read with CORS header (offline HTML manuals sync without login)
+        # Public read with CORS header & no-store (offline HTML manuals sync without login)
         pub = c.get("/api/feature-names")
         assert pub.status_code == 200
         assert pub.headers.get("access-control-allow-origin") == "*"
+        assert pub.headers.get("cache-control") == "no-store"
         assert pub.json()["tool1_en"] == "Image → HD Panel"
         assert pub.json()["tool2_en"] == "Panel → Full Team Print"
 
@@ -818,6 +819,23 @@ def test_feature_names_live_sync_and_auth(tmp_path) -> None:
             "tool2_en": "Rollify",
             "tool2_bn": "রোলিফাই",
         }
+
+        # Partial PUT preserves existing saved names for omitted keys
+        partial = c.put("/api/admin/feature-names", json={"tool1_en": "HDify Pro"})
+        assert partial.status_code == 200
+        assert partial.json()["tool1_en"] == "HDify Pro"
+        assert partial.json()["tool1_bn"] == "এইচডি-ফাই"
+        assert partial.json()["tool2_en"] == "Rollify"
+        assert partial.json()["tool2_bn"] == "রোলিফাই"
+
+        # Control-char-only values on disk do not overwrite defaults on reload
+        from app.feature_names import FeatureNamesStore
+        (settings.output_dir / "feature_names.json").write_text(
+            json.dumps({"tool1_en": "\x00\x07  ", "tool2_en": "  Custom   Name  "}), encoding="utf-8"
+        )
+        reloaded = FeatureNamesStore(settings.output_dir).public()
+        assert reloaded["tool1_en"] == "Image → HD Panel"
+        assert reloaded["tool2_en"] == "Custom Name"
 
         # Validation rejects empty name
         assert c.put("/api/admin/feature-names", json={"tool1_en": "  ", "tool1_bn": "a", "tool2_en": "b", "tool2_bn": "c"}).status_code == 422
@@ -866,8 +884,30 @@ def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
         assert not _allows(client_routes("amfg"), "GET", "/manuals/tool1")
         assert not _allows(client_routes("amfg"), "GET", "/manuals/tool2")
 
+        # Partner login preserves direct manual bookmark (?next=/manuals/tool1) and rejects non-page redirects
+        p_next = c.post(
+            "/login",
+            data={"username": "partner", "password": "partner-secret", "next": "/manuals/tool1"},
+            follow_redirects=False,
+        )
+        assert p_next.status_code == 303
+        assert p_next.headers["location"] == "/manuals/tool1"
+        p_sup = c.post(
+            "/login",
+            data={"username": "partner", "password": "partner-secret", "next": "/supreme-dashboard"},
+            follow_redirects=False,
+        )
+        assert p_sup.status_code == 303
+        assert p_sup.headers["location"] == "/partner-dashboard"
+        p_api = c.post(
+            "/login",
+            data={"username": "partner", "password": "partner-secret", "next": "/api/tokens/clients"},
+            follow_redirects=False,
+        )
+        assert p_api.status_code == 303
+        assert p_api.headers["location"] == "/partner-dashboard"
+
         # Partner login can open both manuals inline and download HTML, but not unknown keys
-        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
         p1 = c.get("/manuals/tool1")
         assert p1.status_code == 200
         assert "text/html" in p1.headers["content-type"]

@@ -70,8 +70,10 @@ class FeatureNamesStore:
                 return
             for k in _KEYS:
                 val = raw.get(k)
-                if isinstance(val, str) and val.strip():
-                    self._data[k] = _CTRL_RE.sub("", val).strip()[:MAX_NAME_LEN]
+                if isinstance(val, str):
+                    cleaned = re.sub(r"\s+", " ", _CTRL_RE.sub("", val).strip())[:MAX_NAME_LEN]
+                    if cleaned:
+                        self._data[k] = cleaned
             if isinstance(raw.get("updated_at"), str):
                 self._updated_at = raw["updated_at"]
 
@@ -92,11 +94,12 @@ class FeatureNamesStore:
     def save(self, payload: Any) -> dict[str, Any]:
         if not isinstance(payload, dict):
             raise ValueError("Payload must be a JSON object.")
-        next_data: dict[str, str] = {}
-        for k in _KEYS:
-            next_data[k] = _clean_name(payload.get(k, DEFAULT_FEATURE_NAMES[k]), k)
-        ts = utcnow_iso()
         with self._lock:
+            next_data: dict[str, str] = {}
+            for k in _KEYS:
+                raw = payload[k] if k in payload else self._data[k]
+                next_data[k] = _clean_name(raw, k)
+            ts = utcnow_iso()
             self._data = next_data
             self._updated_at = ts
             self._write_locked()

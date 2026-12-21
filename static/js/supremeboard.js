@@ -519,6 +519,7 @@ function renderFeatureNames() {
       return;
     }
     setBusy(saveBtn, true, 'Saving…');
+    resetBtn.disabled = true;
     try {
       featureNamesData = await api.saveFeatureNames(body);
       broadcastFeatureNames(featureNamesData);
@@ -528,10 +529,12 @@ function renderFeatureNames() {
     } catch (err) {
       toast(err.message, { kind: 'error' });
       if (saveBtn.isConnected) setBusy(saveBtn, false);
+      if (resetBtn.isConnected) resetBtn.disabled = false;
     }
   });
   resetBtn.addEventListener('click', async () => {
     setBusy(resetBtn, true, 'Resetting…');
+    saveBtn.disabled = true;
     try {
       featureNamesData = await api.resetFeatureNames();
       broadcastFeatureNames(featureNamesData);
@@ -541,6 +544,7 @@ function renderFeatureNames() {
     } catch (err) {
       toast(err.message, { kind: 'error' });
       if (resetBtn.isConnected) setBusy(resetBtn, false);
+      if (saveBtn.isConnected) saveBtn.disabled = false;
     }
   });
   replace(featureNamesBox, card('Feature names (Live Sync)', [

@@ -260,6 +260,7 @@ function renderExpenseRows(focusIndex = -1) {
 }
 
 function buildLayout() {
+  inputRefs.clear();
   const customerCard = h('div', { class: 'p-card' },
     h('div', { class: 'p-card-head' },
       h('h2', { class: 'p-card-title' }, '1. Customer-Facing Prices (Live-Synced to Bangla Page)'),
@@ -353,14 +354,14 @@ function buildLayout() {
       numField('fx_stress', 'FX Rate — Stress Test', { prefix: '৳', suffix: '/$', step: '1', min: '1' }),
       numField('ai_cost_panel_real', 'OpenAI / Panel — Real', { prefix: '$', step: '0.005' }),
       numField('ai_cost_panel_stress', 'OpenAI / Panel — Stress', { prefix: '$', step: '0.005' }),
-      numField('nnt_cost_real_bdt', 'NNT AI Cost / Cust — Real', { prefix: '৳', step: '5' }),
-      numField('nnt_cost_stress_bdt', 'NNT AI Cost / Cust — Stress', { prefix: '৳', step: '5' }),
+      numField('nnt_cost_real_bdt', `${fn.tool2_en} AI Cost / Cust — Real`, { prefix: '৳', step: '5' }),
+      numField('nnt_cost_stress_bdt', `${fn.tool2_en} AI Cost / Cust — Stress`, { prefix: '৳', step: '5' }),
       numField('fee_pct_real', 'Payment Fee — Real', { suffix: '%', step: '0.1', max: '50' }),
       numField('fee_pct_stress', 'Payment Fee — Stress', { suffix: '%', step: '0.05', max: '50' })),
     h('div', { class: 'p-section-label' }, 'Blended 2-Tier Mix & Extra Seat Attach (%)'),
     h('div', { class: 'p-fields cols-3' },
-      numField('mix_combo_pct', 'Combo (NNT + PS)', { suffix: '%', step: '5', max: '100' }),
-      numField('mix_nnt_pct', 'NNT-Only', { suffix: '%', step: '5', max: '100' }),
+      numField('mix_combo_pct', 'Full Combo (Both)', { suffix: '%', step: '5', max: '100' }),
+      numField('mix_nnt_pct', `${fn.tool2_en} Only`, { suffix: '%', step: '5', max: '100' }),
       numField('extra_seat_attach_pct', 'Extra PC Attach', { suffix: '%', step: '5', max: '200' })),
     mixNoteEl);
 
@@ -482,10 +483,10 @@ function renderCalculations() {
   const healthyCombo = x.comboEffectivePer100 >= 99.5 && x.comboMarginDeltaStress > 0;
   bundleNoteEl.className = `p-note-bar ${healthyCombo ? 'is-good' : 'is-warn'}`;
   replace(bundleNoteEl,
-    h('span', null, `Combo adds ${fmtTaka(x.comboIncrement)} over NNT-Only for ${fmtInt(model.combo_tokens)} tokens = ৳${x.comboEffectivePer100.toFixed(0)} / 100 tokens`),
+    h('span', null, `Combo adds ${fmtTaka(x.comboIncrement)} over ${fn.tool2_en} Only for ${fmtInt(model.combo_tokens)} tokens = ৳${x.comboEffectivePer100.toFixed(0)} / 100 tokens`),
     h('strong', null, healthyCombo
-      ? `Healthy: +${fmtTaka(x.comboMarginDeltaReal)} real / +${fmtTaka(x.comboMarginDeltaStress)} stress profit vs NNT-Only`
-      : `Warning: below ৳100/100 floor or lower stress profit than NNT-Only (${fmtTaka(x.comboMarginDeltaStress)})!`));
+      ? `Healthy: +${fmtTaka(x.comboMarginDeltaReal)} real / +${fmtTaka(x.comboMarginDeltaStress)} stress profit vs ${fn.tool2_en} Only`
+      : `Warning: below ৳100/100 floor or lower stress profit than ${fn.tool2_en} Only (${fmtTaka(x.comboMarginDeltaStress)})!`));
 
   const packNormal = (Number(model.extra_device_price) || 0) * (Number(model.extra_device_pack_qty) || 3);
   const packSave = packNormal - (Number(model.extra_device_pack_price) || 0);
@@ -545,14 +546,14 @@ function renderCalculations() {
     highlight: n === 10 || n === 15,
   }));
   const nntRows = counts.map((n) => ({
-    label: `${n} NNT-Only Customers${n === customN && ![5, 10, 15].includes(n) ? ' (Custom)' : ''}`,
+    label: `${n} ${fn.tool2_en} Only Customers${n === customN && ![5, 10, 15].includes(n) ? ' (Custom)' : ''}`,
     data: x.pnlFor(x.nntOnly, n),
     highlight: n === 10 || n === 15,
   }));
 
   const unitRows = [
-    [`Tier 1: NNT-Only (${model.base_devices} locked PCs)`, x.nntOnly],
-    [`Tier 2: NNT + PS Combo (${model.base_devices} PCs, ${fmtInt(model.combo_tokens)} tk)`, x.combo],
+    [`Tier 1: ${fn.tool2_en} Only (${model.base_devices} locked PCs)`, x.nntOnly],
+    [`Tier 2: Full Studio Combo (${fn.tool1_en} + ${fn.tool2_en}, ${model.base_devices} PCs, ${fmtInt(model.combo_tokens)} tk)`, x.combo],
     ['Add-on: +1 Extra Locked PC Seat', x.extraSeat],
     [`Blended Average Customer (+${model.extra_seat_attach_pct}% extra seats)`, x.blendedUnit],
   ].map(([name, u]) => h('tr', null,
@@ -576,7 +577,7 @@ function renderCalculations() {
           h('th', null, 'Plan / Add-on'),
           h('th', null, 'Monthly Price'),
           h('th', null, 'AI Cost (Real)'),
-          h('th', null, 'NNT AI (Real)'),
+          h('th', null, `${fn.tool2_en} AI (Real)`),
           h('th', null, 'Fee (Real)'),
           h('th', null, 'Contribution (Real)'),
           h('th', null, 'Contribution (Stress)'),
@@ -586,19 +587,19 @@ function renderCalculations() {
   const expCount = ensureExpenses().length;
   replace(pnlSection,
     renderPnlTable(
-      `Realistic Blended P&L (${model.mix_combo_pct}% Combo · ${model.mix_nnt_pct}% NNT-Only · +${model.extra_seat_attach_pct}% Extra PCs)`,
+      `Realistic Blended P&L (${model.mix_combo_pct}% Combo · ${model.mix_nnt_pct}% ${fn.tool2_en} Only · +${model.extra_seat_attach_pct}% Extra PCs)`,
       `Includes ${expCount} monthly fixed expense item${expCount === 1 ? '' : 's'} totaling ${fmtUsd(x.fixedUsd)}/mo`,
       blendedRows,
       true,
     ),
     renderPnlTable(
-      `All-Combo P&L (${fmtTaka(model.combo_price)}/mo · ${fmtInt(model.combo_tokens)} tokens + Unlimited NNT · ${model.base_devices} PCs)`,
+      `All-Combo P&L (${fmtTaka(model.combo_price)}/mo · ${fmtInt(model.combo_tokens)} ${fn.tool1_en} tokens + Unlimited ${fn.tool2_en} · ${model.base_devices} PCs)`,
       'Pure Tier 2 Combo base revenue (before extra PC seat upsells)',
       comboRows,
     ),
     renderPnlTable(
-      `All-NNT-Only P&L (${fmtTaka(model.nnt_price)}/mo · Unlimited NNT · ${model.base_devices} PCs)`,
-      'Pure Tier 1 NNT-Only base revenue (~98% gross margin before fixed costs)',
+      `All-${fn.tool2_en}-Only P&L (${fmtTaka(model.nnt_price)}/mo · Unlimited ${fn.tool2_en} · ${model.base_devices} PCs)`,
+      `Pure Tier 1 ${fn.tool2_en} Only base revenue (~98% gross margin before fixed costs)`,
       nntRows,
     ),
     unitCard);

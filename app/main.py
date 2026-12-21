@@ -55,6 +55,7 @@ from app.security import (
     client_of,
     credentials_role,
     make_session,
+    partner_allows,
 )
 from app.site_switch import CLOSED_DETAIL, CLOSED_STATUS, SiteSwitch
 from app.storage import SESSION_ID_RE, JobStore, is_valid_job_id, lock_outputs, utcnow_iso
@@ -1885,7 +1886,12 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if role == "demo":
                 target = "/customerep"
             elif role == "partner":
-                target = PARTNER_PAGE
+                target_path = target.split("#", 1)[0].split("?", 1)[0]
+                if not (
+                    target_path in (PARTNER_PAGE, "/client-dashboard")
+                    or (target_path.startswith("/manuals/") and partner_allows("GET", target_path))
+                ):
+                    target = PARTNER_PAGE
             elif client is not None and getattr(brand_for_path(clients, target), "slug", None) != client:
                 target = f"/client_{client}"
             response = RedirectResponse(target, status_code=303)
@@ -2145,7 +2151,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Live display names for the two studio features (CORS-enabled so offline HTML manuals can sync)."""
         return JSONResponse(
             feature_names.get(),
-            headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-cache"},
+            headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"},
         )
 
     @app.put("/api/admin/feature-names")
