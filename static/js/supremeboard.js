@@ -15,7 +15,7 @@
  */
 import { api, loadConfig } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt, storage } from './dom.js';
-import { card, createDocumentsTab, startBoard, taka } from './boards.js';
+import { card, createDenaPaonaTab, createDocumentsTab, startBoard, taka } from './boards.js';
 import { initDashboard, sum } from './dashboard.js';
 import { initHistory } from './history.js';
 import { TOKEN_ITEMS } from './tokens.js';
@@ -193,6 +193,7 @@ const pricingSimBox = card('Pricing & Profit Simulator', [
   h('div', { style: { 'margin-top': '10px' } },
     h('a', { class: 'btn btn-primary', href: '/pricing-partner' }, icon('chart'), 'Open Pricing Simulator')),
 ], { note: 'Studio login only.' });
+const denaTab = createDenaPaonaTab();
 const docsTab = createDocumentsTab();
 const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, featureNamesBox, sheetBox,
   h('div', { class: 'settings-pair' }, pricesBox, deviceLimitBox),
@@ -594,6 +595,7 @@ board = startBoard({
   extraTabs: [
     { id: 'history', label: 'History', el: historyEl, onShow: showHistory },
     { id: 'costs', label: 'LLM Costs', el: costsTab, onShow: () => show(costsFilters) },
+    { id: 'dena-paona', label: 'Dena Paona', el: denaTab.el, onShow: denaTab.onShow },
     { id: 'documents', label: 'Documents', el: docsTab.el, onShow: docsTab.onShow },
     { id: 'settings', label: 'Settings', el: settingsTab, onShow: loadSettings },
   ],
@@ -601,6 +603,7 @@ board = startBoard({
     costCache.clear();
     dash.reload();
     if (window.location.hash === '#settings') loadSettings();
+    if (window.location.hash === '#dena-paona') denaTab.refresh();
     if (window.location.hash === '#documents') docsTab.refresh();
   },
 });

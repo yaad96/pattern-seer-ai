@@ -1128,4 +1128,128 @@ def test_prospective_clients_lifecycle_and_enforcement(tmp_path) -> None:
         assert r_pc2_ok.json()["max_devices"] == 2
 
 
+def test_dena_paona_monthly_ledger_and_permissions(tmp_path) -> None:
+    """Dena Paona ledger: Head Admin edits, Partner views read-only, Demo blocked, automatic monthly carry-forward."""
+    from app.dena_paona import DenaPaonaBook
+
+    settings = make_settings(
+        tmp_path,
+        app_password="studio-secret",
+        demo_password="demo-secret",
+        partner_password="partner-secret",
+    )
+    app = create_app(settings)
+    with TestClient(app) as c:
+        # Demo login is blocked from reading or writing Dena Paona
+        assert c.post("/login", data={"username": "demo", "password": "demo-secret"}, follow_redirects=False).status_code == 303
+        assert c.get("/api/dena-paona").status_code == 403
+        assert c.post("/api/dena-paona/months/next").status_code == 403
+
+        # Partner login can read (can_edit=False) but cannot edit, add, or delete
+        c.cookies.clear()
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
+        r_partner = c.get("/api/dena-paona")
+        assert r_partner.status_code == 200
+        assert "no-store" in r_partner.headers.get("cache-control", "")
+        pdata = r_partner.json()
+        assert pdata["can_edit"] is False
+        assert len(pdata["months"]) == 1
+        assert pdata["months"][0]["month"] == "2026-12"
+        assert pdata["months"][0]["label"] == "December 2026"
+        assert pdata["months"][0]["unpaid_prev_month"] == 0
+        assert pdata["months"][0]["total_to_pay"] == 0
+        assert c.put("/api/dena-paona/months/2026-12", json={
+            "fixed_cost": 5000, "variable_cost": 1000, "paid_by_dhrubo": 2000, "remarks": "nope",
+        }).status_code == 403
+        assert c.post("/api/dena-paona/months/next").status_code == 403
+        assert c.delete("/api/dena-paona/months/2026-12").status_code == 403
+
+        # Head Admin signs in and updates December 2026 (underpayment -> carries forward)
+        c.cookies.clear()
+        assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
+        r_studio = c.get("/api/dena-paona")
+        assert r_studio.status_code == 200
+        assert r_studio.json()["can_edit"] is True
+
+        upd_dec = c.put("/api/dena-paona/months/2026-12", json={
+            "fixed_cost": 10000, "variable_cost": 2500, "paid_by_dhrubo": 8000, "remarks": "Partial bKash",
+        })
+        assert upd_dec.status_code == 200, upd_dec.text
+        d1 = upd_dec.json()
+        assert d1["months"][0]["total_to_pay"] == 12500
+        assert d1["months"][0]["closing_balance"] == 4500
+        assert d1["summary"]["current_due"] == 4500
+
+        # Add January 2027 -> Fixed Cost carried over (10,000), Unpaid Prev = 4,500, Total = 14,500
+        add_jan = c.post("/api/dena-paona/months/next")
+        assert add_jan.status_code == 201, add_jan.text
+        j1 = add_jan.json()
+        assert j1["added_month"] == "2027-01"
+        jan = j1["months"][1]
+        assert jan["label"] == "January 2027"
+        assert jan["fixed_cost"] == 10000
+        assert jan["variable_cost"] == 0
+        assert jan["unpaid_prev_month"] == 4500
+        assert jan["total_to_pay"] == 14500
+
+        # Overpayment in January 2027 (paid 18,000 against 16,000 total -> -2,000 credit)
+        upd_jan = c.put("/api/dena-paona/months/2027-01", json={
+            "fixed_cost": 10000, "variable_cost": 1500, "paid_by_dhrubo": 18000, "remarks": "Advance transfer",
+        })
+        assert upd_jan.status_code == 200
+        assert upd_jan.json()["months"][1]["total_to_pay"] == 16000
+        assert upd_jan.json()["months"][1]["closing_balance"] == -2000
+
+        # Add February 2027 -> credit reduces Feb total to pay (10,000 + 0 - 2,000 = 8,000)
+        add_feb = c.post("/api/dena-paona/months/next")
+        assert add_feb.status_code == 201
+        feb = add_feb.json()["months"][2]
+        assert feb["month"] == "2027-02"
+        assert feb["unpaid_prev_month"] == -2000
+        assert feb["total_to_pay"] == 8000
+        assert add_feb.json()["summary"]["current_due"] == 8000
+
+        # Retroactive edit to December 2026 recalculates January & February automatically
+        retro = c.put("/api/dena-paona/months/2026-12", json={
+            "fixed_cost": 10000, "variable_cost": 2500, "paid_by_dhrubo": 12500, "remarks": "Settled in full",
+        })
+        assert retro.status_code == 200
+        rm = retro.json()["months"]
+        assert rm[0]["closing_balance"] == 0
+        assert rm[1]["unpaid_prev_month"] == 0
+        assert rm[1]["total_to_pay"] == 11500
+        assert rm[1]["closing_balance"] == -6500
+        assert rm[2]["unpaid_prev_month"] == -6500
+        assert rm[2]["total_to_pay"] == 3500
+        assert retro.json()["summary"]["current_due"] == 3500
+
+        # Cannot remove starting or middle month; can remove latest month (2027-02)
+        assert c.delete("/api/dena-paona/months/2026-12").status_code == 409
+        assert c.delete("/api/dena-paona/months/2027-01").status_code == 409
+        del_feb = c.delete("/api/dena-paona/months/2027-02")
+        assert del_feb.status_code == 200
+        assert len(del_feb.json()["months"]) == 2
+        assert del_feb.json()["summary"]["next_month"] == "2027-02"
+
+        # Validation rejects negative amounts and unknown months
+        assert c.put("/api/dena-paona/months/2026-12", json={
+            "fixed_cost": -100, "variable_cost": 0, "paid_by_dhrubo": 0, "remarks": "",
+        }).status_code == 422
+        assert c.put("/api/dena-paona/months/2029-05", json={
+            "fixed_cost": 0, "variable_cost": 0, "paid_by_dhrubo": 0, "remarks": "",
+        }).status_code == 404
+
+        # Persistence check: fresh reload from outputs/dena_paona.json preserves exact ledger & math
+        reloaded = DenaPaonaBook(settings.output_dir).view(can_edit=False)
+        assert len(reloaded["months"]) == 2
+        assert reloaded["months"][0]["remarks"] == "Settled in full"
+        assert reloaded["months"][1]["total_to_pay"] == 11500
+        assert reloaded["summary"]["current_due"] == -6500
+
+        # Removing Jan leaves Dec only; attempting to remove Dec fails with 409
+        assert c.delete("/api/dena-paona/months/2027-01").status_code == 200
+        assert c.delete("/api/dena-paona/months/2026-12").status_code == 409
+
+
+
 

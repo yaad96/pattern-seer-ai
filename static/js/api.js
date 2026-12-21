@@ -568,4 +568,21 @@ export const api = {
     return request('GET', '/api/plugin/latest');
   },
 
+  /** Monthly Dena Paona ledger: GET (head admin & partner); PUT/POST/DELETE (head admin only). */
+  denaPaona() {
+    return request('GET', '/api/dena-paona');
+  },
+
+  denaPaonaUpdate(month, body) {
+    return request('PUT', `/api/dena-paona/months/${seg(month)}`, { json: body });
+  },
+
+  denaPaonaAddNext(body) {
+    return request('POST', '/api/dena-paona/months/next', body ? { json: body } : undefined);
+  },
+
+  denaPaonaDelete(month) {
+    return request('DELETE', `/api/dena-paona/months/${seg(month)}`);
+  },
+
 };

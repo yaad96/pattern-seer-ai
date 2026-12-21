@@ -26,6 +26,12 @@ from starlette.background import BackgroundTask
 from app import catalog, customers, sheets, sync, usage
 from app.clients import ClientBrand, brand_for_path, brand_page, load_clients, login_branding, plugin_brand, theme
 from app.config import BASE_DIR, SHEET_KEY_FILE, Settings, get_settings
+from app.dena_paona import (
+    DenaPaonaBook,
+    DenaPaonaError,
+    MAX_AMOUNT as DENA_MAX_AMOUNT,
+    MAX_REMARKS as DENA_MAX_REMARKS,
+)
 from app.devices import MAX_MAX_DEVICES, MIN_MAX_DEVICES, DeviceBook, normalize_device_id
 from app.feature_names import FeatureNamesStore
 from app.imaging.io import ImageInputError, load_upload
@@ -183,6 +189,19 @@ class DeviceSettingsRequest(BaseModel):
 class TrialExtendRequest(BaseModel):
     """Extend a prospective client's NNT trial window by `days` (head admin and partner)."""
     days: StrictInt = Field(ge=1, le=MAX_TRIAL_DAYS)
+
+
+class DenaPaonaMonthUpdate(BaseModel):
+    """Head admin update for one month's row in the Dena Paona ledger."""
+    fixed_cost: StrictInt = Field(ge=0, le=DENA_MAX_AMOUNT)
+    variable_cost: StrictInt = Field(ge=0, le=DENA_MAX_AMOUNT)
+    paid_by_dhrubo: StrictInt = Field(ge=0, le=DENA_MAX_AMOUNT)
+    remarks: str = Field(default="", max_length=DENA_MAX_REMARKS)
+
+
+class DenaPaonaAddMonth(BaseModel):
+    """Optional override for the carried-over fixed cost when adding the next month."""
+    fixed_cost: StrictInt | None = Field(default=None, ge=0, le=DENA_MAX_AMOUNT)
 
 
 class CustomerEdit(BaseModel):
@@ -432,6 +451,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pricing_model.reload()
         feature_names.reload()
         trial_book.reload()
+        dena_paona_book.reload()
         repaired = pays.repair(book.by_request)  # approved just as the last server stopped: the tokens are in the ledger
         if repaired:
             log.warning("payments: %d payment(s) whose tokens were already added are now marked approved", repaired)
@@ -535,6 +555,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.devices = device_book
     trial_book = TrialBook(settings.output_dir)
     app.state.trials = trial_book
+    dena_paona_book = DenaPaonaBook(settings.output_dir)
+    app.state.dena_paona = dena_paona_book
     plugin_fail_limiter = RateLimiter(30)
     manager.client_name = lambda slug: clients[slug].name if slug in clients else slug  # for the sheet log's rows
     app.add_middleware(
@@ -1607,6 +1629,60 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if not sheet.enabled:
             raise HTTPException(409, f"The Google Sheet isn't set up on this machine (the key file {SHEET_KEY_FILE}).")
         return await sheet.check()
+
+    # -- Dena Paona monthly ledger (app/dena_paona.py; head admin edits, partner views read-only) ----------------
+
+    @app.get("/api/dena-paona")
+    async def dena_paona_get(request: Request) -> JSONResponse:
+        """Monthly Dena Paona ledger with automatic carry-forward (head admin and partner)."""
+        studio_or_partner(request)
+        return JSONResponse(
+            dena_paona_book.view(can_edit=not is_limited(request)),
+            headers={"Cache-Control": "no-store"},
+        )
+
+    @app.put("/api/dena-paona/months/{month}")
+    async def dena_paona_update(request: Request, month: str, body: DenaPaonaMonthUpdate) -> JSONResponse:
+        """Edit one month's fixed cost, variable cost, paid amount, and remarks (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        try:
+            data = dena_paona_book.update_month(
+                month,
+                fixed_cost=body.fixed_cost,
+                variable_cost=body.variable_cost,
+                paid_by_dhrubo=body.paid_by_dhrubo,
+                remarks=body.remarks,
+                by="studio",
+            )
+        except DenaPaonaError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/dena-paona/months/next", status_code=201)
+    async def dena_paona_add_next(request: Request, body: DenaPaonaAddMonth | None = None) -> JSONResponse:
+        """Append the next consecutive month carrying over previous Fixed Cost (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        try:
+            added, data = dena_paona_book.add_next_month(
+                fixed_cost=body.fixed_cost if body is not None else None,
+                by="studio",
+            )
+        except DenaPaonaError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return JSONResponse({"added_month": added, **data}, status_code=201, headers={"Cache-Control": "no-store"})
+
+    @app.delete("/api/dena-paona/months/{month}")
+    async def dena_paona_delete(request: Request, month: str) -> JSONResponse:
+        """Remove the latest month (keeps starting month and consecutive chain intact; head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        try:
+            data = dena_paona_book.delete_month(month, by="studio")
+        except DenaPaonaError as exc:
+            raise HTTPException(exc.status, str(exc)) from exc
+        return JSONResponse(data, headers={"Cache-Control": "no-store"})
 
     @app.post("/api/recreate", status_code=202, response_model=JobCreated)
     async def recreate(

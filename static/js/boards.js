@@ -36,6 +36,7 @@ const REFRESH_MS = 60000; // a new payment shows on "To do" within a minute, wit
 export const signed = (n) => (n > 0 ? `+${fmtInt(n)}` : n < 0 ? `${MINUS}${fmtInt(-n)}` : '0');
 export const plain = (n) => (n < 0 ? `${MINUS}${fmtInt(-n)}` : fmtInt(n));
 export const taka = (n) => `৳${fmtInt(n || 0)}`; // Bangladeshi taka, whole
+export const signedTaka = (n) => (n < 0 ? `${MINUS}৳${fmtInt(-n)}` : `৳${fmtInt(n || 0)}`);
 const who = (by) => WHO[by] || by || '';
 const clientHash = (slug) => (slug ? `#client=${slug}` : '#clients');
 
@@ -143,6 +144,273 @@ export function createDocumentsTab() {
 
   render();
   return { el, onShow: refresh, refresh, apply };
+}
+
+/**
+ * Shared "Dena Paona" monthly ledger tab for both Partner dashboard (read-only for Partner, editable by Head Admin)
+ * and Supreme dashboard (editable by Head Admin). Unpaid balance carries over automatically month to month.
+ */
+export function createDenaPaonaTab() {
+  const el = h('div', { class: 'dash-body' }, loadingRow('Loading…'));
+  let data = null;
+  let loadSeq = 0;
+
+  function dueLabel(amount) {
+    if (amount > 0) return { text: taka(amount), sub: 'Unpaid balance due', cls: 'dp-due' };
+    if (amount < 0) return { text: signedTaka(amount), sub: 'Overpayment credit', cls: 'dp-credit' };
+    return { text: '৳0', sub: 'All settled', cls: 'dp-clear' };
+  }
+
+  function parseTaka(input, label) {
+    const raw = input.value.trim();
+    if (raw === '') return { ok: true, value: 0 };
+    const n = Number(raw);
+    if (!Number.isInteger(n) || n < 0 || n > 100000000) {
+      return { ok: false, error: `${label} must be a whole number from 0 to 100,000,000.` };
+    }
+    return { ok: true, value: n };
+  }
+
+  function openEditModal(row) {
+    const fcIn = inputEl({ type: 'number', min: 0, max: 100000000, step: 1, value: String(row.fixed_cost) });
+    const vcIn = inputEl({ type: 'number', min: 0, max: 100000000, step: 1, value: String(row.variable_cost) });
+    const paidIn = inputEl({ type: 'number', min: 0, max: 100000000, step: 1, value: String(row.paid_by_dhrubo) });
+    const remarksIn = h('textarea', {
+      class: 'input',
+      rows: 2,
+      maxlength: 300,
+      placeholder: 'Optional note (e.g. bKash / bank transfer reference, split details)',
+      value: row.remarks || '',
+    });
+
+    const totalVal = h('strong', { class: 'num' });
+    const carryVal = h('strong', { class: 'num' });
+    const carryHint = h('span', { class: 'muted' });
+    const prevVal = h('span', { class: ['num', row.unpaid_prev_month > 0 && 'dp-due', row.unpaid_prev_month < 0 && 'dp-credit'] },
+      signedTaka(row.unpaid_prev_month));
+
+    function updatePreview() {
+      const fc = Math.max(0, Math.trunc(Number(fcIn.value) || 0));
+      const vc = Math.max(0, Math.trunc(Number(vcIn.value) || 0));
+      const paid = Math.max(0, Math.trunc(Number(paidIn.value) || 0));
+      const total = fc + vc + row.unpaid_prev_month;
+      const carry = total - paid;
+      totalVal.textContent = signedTaka(total);
+      carryVal.textContent = signedTaka(carry);
+      carryVal.className = carry > 0 ? 'num dp-due' : carry < 0 ? 'num dp-credit' : 'num dp-clear';
+      carryHint.textContent = carry > 0
+        ? ' (unpaid — carries into next month)'
+        : carry < 0
+          ? ' (credit — reduces next month)'
+          : ' (settled — ৳0 carries forward)';
+    }
+    [fcIn, vcIn, paidIn].forEach((inp) => inp.addEventListener('input', updatePreview));
+    updatePreview();
+
+    const saveBtn = h('button', { type: 'button', class: 'btn btn-primary' }, icon('check'), 'Save month');
+    const cancelBtn = h('button', { type: 'button', class: 'btn' }, 'Cancel');
+    const dlg = modal({
+      title: `Edit ${row.label}`,
+      body: h('div', { class: 'dp-modal-body' },
+        h('div', { class: 'dp-prev-row' },
+          h('span', { class: 'field-label' }, 'Unpaid Prev Month'),
+          prevVal),
+        h('div', { class: 'field-grid' },
+          field('Fixed Cost (৳)', fcIn),
+          field('Variable Cost (৳)', vcIn),
+          field('Paid by Dhrubo (৳)', paidIn)),
+        field('Remarks', remarksIn, 'Max 300 characters.'),
+        h('div', { class: 'dp-preview' },
+          h('div', { class: 'dp-preview-row' },
+            h('span', null, 'Total to Pay This Month (FC + VC + Unpaid Prev)'),
+            totalVal),
+          h('div', { class: 'dp-preview-row' },
+            h('span', null, 'Month-End Carry Forward (Total − Paid)'),
+            h('span', null, carryVal, carryHint)))),
+      footer: [cancelBtn, saveBtn],
+    });
+    cancelBtn.addEventListener('click', () => closeDialog(dlg));
+    saveBtn.addEventListener('click', async () => {
+      const checks = [
+        [fcIn, parseTaka(fcIn, 'Fixed Cost')],
+        [vcIn, parseTaka(vcIn, 'Variable Cost')],
+        [paidIn, parseTaka(paidIn, 'Paid by Dhrubo')],
+      ];
+      for (const [inp, res] of checks) {
+        if (!res.ok) {
+          toast(res.error, { kind: 'warning' });
+          inp.focus();
+          return;
+        }
+      }
+      setBusy(saveBtn, true, 'Saving…');
+      cancelBtn.disabled = true;
+      try {
+        const next = await api.denaPaonaUpdate(row.month, {
+          fixed_cost: checks[0][1].value,
+          variable_cost: checks[1][1].value,
+          paid_by_dhrubo: checks[2][1].value,
+          remarks: remarksIn.value.trim(),
+        });
+        loadSeq += 1;
+        data = next;
+        closeDialog(dlg);
+        toast(`Saved ${row.label}.`, { kind: 'success' });
+        render();
+      } catch (err) {
+        toast(err.message, { kind: 'error' });
+        if (saveBtn.isConnected) setBusy(saveBtn, false);
+        if (cancelBtn.isConnected) cancelBtn.disabled = false;
+      }
+    });
+    fcIn.focus();
+  }
+
+  async function addNextMonth(btn) {
+    setBusy(btn, true, 'Adding…');
+    try {
+      const res = await api.denaPaonaAddNext();
+      loadSeq += 1;
+      data = res;
+      const added = (res.months || []).find((m) => m.month === res.added_month);
+      const label = added ? added.label : res.added_month;
+      const fcNote = added && added.fixed_cost ? ` (Fixed Cost carried over: ${taka(added.fixed_cost)})` : '';
+      toast(`Added ${label}${fcNote}.`, { kind: 'success' });
+      render();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (btn.isConnected) setBusy(btn, false);
+    }
+  }
+
+  async function removeLastMonth(row, btn) {
+    const ok = await confirmDialog({
+      title: `Remove ${row.label}?`,
+      message: `This removes ${row.label} from the Dena Paona ledger. Earlier months are not affected.`,
+      confirmLabel: 'Remove month',
+      danger: true,
+    });
+    if (!ok) return;
+    if (btn) setBusy(btn, true);
+    try {
+      const next = await api.denaPaonaDelete(row.month);
+      loadSeq += 1;
+      data = next;
+      toast(`Removed ${row.label}.`, { kind: 'success' });
+      render();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (btn && btn.isConnected) setBusy(btn, false);
+    }
+  }
+
+  function render() {
+    if (!data) {
+      replace(el, loadingRow('Loading…'));
+      return;
+    }
+    const months = data.months || [];
+    const s = data.summary || {};
+    const canEdit = Boolean(data.can_edit);
+    const due = dueLabel(s.current_due || 0);
+
+    const heads = [
+      ['Month', false],
+      ['Fixed Cost', true],
+      ['Variable Cost', true],
+      ['Paid by Dhrubo', true],
+      ['Unpaid Prev Month', true],
+      ['Total to Pay This Month', true],
+      ['Remarks', false],
+      ...(canEdit ? [['Actions', false]] : []),
+    ];
+
+    const bodyRows = months.map((row) => {
+      const unpaidCls = row.unpaid_prev_month > 0 ? 'dp-due' : row.unpaid_prev_month < 0 ? 'dp-credit' : '';
+      const totalCls = row.total_to_pay < 0 ? 'dp-credit' : '';
+      const editBtn = canEdit
+        ? h('button', { type: 'button', class: 'btn btn-sm', onClick: () => openEditModal(row) }, icon('edit'), 'Edit')
+        : null;
+      const delBtn = row.can_delete
+        ? h('button', {
+          type: 'button', class: 'btn btn-sm btn-ghost', title: `Remove ${row.label}`, 'aria-label': `Remove ${row.label}`,
+          onClick: (ev) => removeLastMonth(row, ev.currentTarget),
+        }, icon('trash'))
+        : null;
+      return h('tr', null,
+        h('td', { class: 'nowrap' }, h('strong', null, row.label)),
+        h('td', { class: 'num nowrap' }, taka(row.fixed_cost)),
+        h('td', { class: 'num nowrap' }, taka(row.variable_cost)),
+        h('td', { class: 'num nowrap' }, taka(row.paid_by_dhrubo)),
+        h('td', { class: ['num nowrap', unpaidCls] },
+          signedTaka(row.unpaid_prev_month),
+          row.unpaid_prev_month < 0 ? h('span', { class: 'dp-tag' }, ' credit') : null),
+        h('td', { class: ['num nowrap', totalCls] }, h('strong', null, signedTaka(row.total_to_pay))),
+        h('td', { class: 'dp-remarks' }, row.remarks || '–'),
+        canEdit ? h('td', { class: 'pay-actions nowrap' }, h('div', { class: 'dp-actions' }, editBtn, delBtn)) : null);
+    });
+
+    const footerBalance = s.current_due > 0
+      ? `Due: ${taka(s.current_due)}`
+      : s.current_due < 0
+        ? `Credit: ${signedTaka(s.current_due)}`
+        : 'Settled (৳0)';
+
+    const table = labelTable(h('table', { class: 'dash-table dp-table' },
+      h('thead', null, h('tr', null, heads.map(([label, num]) => h('th', { class: num ? 'num' : null }, label)))),
+      h('tbody', null, bodyRows),
+      h('tfoot', null, h('tr', { class: 'dp-foot' },
+        h('td', { 'data-label': 'Summary' }, h('strong', null, `Total (${fmtInt(months.length)} ${months.length === 1 ? 'month' : 'months'})`)),
+        h('td', { class: 'num nowrap', 'data-label': 'Fixed Cost' }, h('strong', null, taka(s.total_fixed || 0))),
+        h('td', { class: 'num nowrap', 'data-label': 'Variable Cost' }, h('strong', null, taka(s.total_variable || 0))),
+        h('td', { class: 'num nowrap', 'data-label': 'Paid by Dhrubo' }, h('strong', null, taka(s.total_paid || 0))),
+        h('td', { class: 'num nowrap', 'data-label': 'Unpaid Prev Month' }, '–'),
+        h('td', { class: ['num nowrap', due.cls], 'data-label': 'Current Balance' }, h('strong', null, footerBalance)),
+        h('td', { 'data-label': 'Remarks' }, ''),
+        canEdit ? h('td', { 'data-label': '' }, '') : null))));
+
+    const addBtn = canEdit && s.can_add
+      ? h('button', {
+        type: 'button',
+        class: 'btn btn-sm btn-primary',
+        onClick: (ev) => addNextMonth(ev.currentTarget),
+      }, icon('plus'), `Add ${s.next_month_label}`)
+      : null;
+
+    replace(el,
+      h('div', { class: 'dash-tiles' },
+        tile('Total Billed', taka(s.total_billed || 0),
+          h('span', null, `Fixed ${taka(s.total_fixed || 0)} + Variable ${taka(s.total_variable || 0)}`)),
+        tile('Paid by Dhrubo', taka(s.total_paid || 0),
+          h('span', null, `${fmtInt(s.month_count || months.length)} ${(s.month_count || months.length) === 1 ? 'month' : 'months'}`)),
+        tile('Current Balance', h('span', { class: due.cls }, due.text), h('span', null, due.sub))),
+      card('Dena Paona — Monthly Ledger', [
+        table,
+        h('p', { class: 'hint dp-formula' },
+          'Total to Pay This Month = Fixed Cost + Variable Cost + Unpaid Prev Month. Any unpaid balance (or overpayment credit) at month end carries automatically into the next month.',
+          data.updated_at ? ` Last updated ${fmtDateTime(data.updated_at)}.` : ''),
+      ], {
+        note: canEdit ? 'Head admin can edit; new months carry over Fixed Cost.' : 'Read-only · updated by Head Admin',
+        actions: addBtn,
+        bodyClass: 'dash-scroll',
+      }));
+  }
+
+  async function refresh() {
+    const mine = ++loadSeq;
+    if (!data) replace(el, loadingRow('Loading…'));
+    try {
+      const next = await api.denaPaona();
+      if (mine !== loadSeq) return;
+      data = next;
+      render();
+    } catch (err) {
+      if (mine !== loadSeq) return;
+      replace(el, callout('error', err.message));
+    }
+  }
+
+  return { el, onShow: refresh, refresh };
 }
 
 /** The day a job is listed under: its day in Dhaka, the first of the app's two clocks (dom.js). */

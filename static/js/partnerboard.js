@@ -9,12 +9,13 @@
  */
 import { loadConfig } from './api.js';
 import { h, icon, replace } from './dom.js';
-import { createDocumentsTab, startBoard } from './boards.js';
+import { createDenaPaonaTab, createDocumentsTab, startBoard } from './boards.js';
 import { initHistory } from './history.js';
 import { callout, loadingRow } from './ui.js';
 
 const historyEl = h('div', null, loadingRow('Loading…'));
 let history = null;
+const denaTab = createDenaPaonaTab();
 const docsTab = createDocumentsTab();
 
 async function showHistory() {
@@ -39,9 +40,11 @@ startBoard({
     : []),
   extraTabs: [
     { id: 'history', label: 'History', el: historyEl, onShow: showHistory },
+    { id: 'dena-paona', label: 'Dena Paona', el: denaTab.el, onShow: denaTab.onShow },
     { id: 'documents', label: 'Documents', el: docsTab.el, onShow: docsTab.onShow },
   ],
   onRefresh: () => {
+    if (window.location.hash === '#dena-paona') denaTab.refresh();
     if (window.location.hash === '#documents') docsTab.refresh();
   },
 });

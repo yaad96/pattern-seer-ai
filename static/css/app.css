@@ -1121,6 +1121,25 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
 .prices-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 12px; align-items: end; }
 .prices-form-actions { grid-column: 1 / -1; display: flex; align-items: center; gap: 10px; }
 
+/* Dena Paona monthly ledger (boards.js) */
+.dp-foot td { background: var(--surface-2); border-top: 2px solid var(--border-strong); border-bottom: 0; }
+.dp-due, .dash-table td.dp-due { color: var(--danger); }
+.dp-credit, .dp-clear, .dash-table td.dp-credit, .dash-table td.dp-clear { color: var(--success); }
+.dp-tag { font-size: 11px; font-weight: 600; color: var(--success); }
+.dp-remarks { min-width: 140px; max-width: 300px; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-2); }
+.dp-actions { display: inline-flex; align-items: center; gap: 6px; }
+.dp-formula { margin-top: 10px; }
+.dp-modal-body { display: flex; flex-direction: column; gap: 12px; }
+.dp-prev-row {
+  display: flex; align-items: center; justify-content: space-between; padding: 8px 10px;
+  border: 1px solid var(--border); border-radius: var(--radius-s); background: var(--surface-2); font-size: 13px;
+}
+.dp-preview {
+  display: flex; flex-direction: column; gap: 6px; padding: 10px 12px;
+  border: 1px solid var(--accent-border); border-radius: var(--radius-s); background: var(--accent-soft); font-size: 13px;
+}
+.dp-preview-row { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+
 /* a client's entry point, and the Customer EntryPoint Builder (boards.js, 2026-11-24) */
 .entry-list { align-items: center; }
 .entry-value { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; overflow-wrap: anywhere; }

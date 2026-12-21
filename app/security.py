@@ -294,6 +294,8 @@ PARTNER_ROUTES = (
     ("POST", re.compile(r"/api/devices/[a-z0-9_-]+/reset")),
     # Documents tab: live-syncing Bangla user manuals (head admin and partner only).
     ("GET", re.compile(r"/manuals/(tool1|tool2)")),
+    # Dena Paona tab: read-only monthly ledger for partner (edits stay head-admin only).
+    ("GET", re.compile(r"/api/dena-paona")),
 )
 
 
