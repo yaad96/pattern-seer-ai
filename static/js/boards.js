@@ -36,7 +36,9 @@ const REFRESH_MS = 60000; // a new payment shows on "To do" within a minute, wit
 export const signed = (n) => (n > 0 ? `+${fmtInt(n)}` : n < 0 ? `${MINUS}${fmtInt(-n)}` : '0');
 export const plain = (n) => (n < 0 ? `${MINUS}${fmtInt(-n)}` : fmtInt(n));
 export const taka = (n) => `৳${fmtInt(n || 0)}`; // Bangladeshi taka, whole
-export const signedTaka = (n) => (n < 0 ? `${MINUS}৳${fmtInt(-n)}` : `৳${fmtInt(n || 0)}`);
+const fmtUsdNum = (n) => Math.abs(Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const usd = (n) => `$${fmtUsdNum(n)}`;
+export const signedUsd = (n) => (Number(n) < 0 ? `${MINUS}$${fmtUsdNum(n)}` : `$${fmtUsdNum(n)}`);
 const who = (by) => WHO[by] || by || '';
 const clientHash = (slug) => (slug ? `#client=${slug}` : '#clients');
 
@@ -156,30 +158,33 @@ export function createDenaPaonaTab() {
   let loadSeq = 0;
 
   function dueLabel(amount) {
-    if (amount > 0) return { text: taka(amount), sub: 'Unpaid balance due', cls: 'dp-due' };
-    if (amount < 0) return { text: signedTaka(amount), sub: 'Overpayment credit', cls: 'dp-credit' };
-    return { text: '৳0', sub: 'All settled', cls: 'dp-clear' };
+    if (amount > 0) return { text: usd(amount), sub: 'Unpaid balance due', cls: 'dp-due' };
+    if (amount < 0) return { text: signedUsd(amount), sub: 'Overpayment credit', cls: 'dp-credit' };
+    return { text: '$0.00', sub: 'All settled', cls: 'dp-clear' };
   }
 
-  function parseTaka(input, label) {
+  function parseUsd(input, label) {
     const raw = input.value.trim();
     if (raw === '') return { ok: true, value: 0 };
-    const n = Number(raw);
-    if (!Number.isInteger(n) || n < 0 || n > 100000000) {
-      return { ok: false, error: `${label} must be a whole number from 0 to 100,000,000.` };
+    if (!/^\d+(?:\.\d{1,2})?$/.test(raw)) {
+      return { ok: false, error: `${label} must be a non-negative USD amount (up to 2 decimal places).` };
     }
-    return { ok: true, value: n };
+    const n = Number(raw);
+    if (!Number.isFinite(n) || n < 0 || n > 10000000) {
+      return { ok: false, error: `${label} must be between $0 and $10,000,000.` };
+    }
+    return { ok: true, value: Math.round(n * 100) / 100 };
   }
 
   function openEditModal(row) {
-    const fcIn = inputEl({ type: 'number', min: 0, max: 100000000, step: 1, value: String(row.fixed_cost) });
-    const vcIn = inputEl({ type: 'number', min: 0, max: 100000000, step: 1, value: String(row.variable_cost) });
-    const paidIn = inputEl({ type: 'number', min: 0, max: 100000000, step: 1, value: String(row.paid_by_dhrubo) });
+    const fcIn = inputEl({ type: 'number', min: 0, max: 10000000, step: '0.01', value: String(row.fixed_cost) });
+    const vcIn = inputEl({ type: 'number', min: 0, max: 10000000, step: '0.01', value: String(row.variable_cost) });
+    const paidIn = inputEl({ type: 'number', min: 0, max: 10000000, step: '0.01', value: String(row.paid_by_dhrubo) });
     const remarksIn = h('textarea', {
       class: 'input',
       rows: 2,
       maxlength: 300,
-      placeholder: 'Optional note (e.g. bKash / bank transfer reference, split details)',
+      placeholder: 'Optional note (e.g. transfer reference, server/API breakdown)',
       value: row.remarks || '',
     });
 
@@ -187,22 +192,24 @@ export function createDenaPaonaTab() {
     const carryVal = h('strong', { class: 'num' });
     const carryHint = h('span', { class: 'muted' });
     const prevVal = h('span', { class: ['num', row.unpaid_prev_month > 0 && 'dp-due', row.unpaid_prev_month < 0 && 'dp-credit'] },
-      signedTaka(row.unpaid_prev_month));
+      signedUsd(row.unpaid_prev_month));
 
     function updatePreview() {
-      const fc = Math.max(0, Math.trunc(Number(fcIn.value) || 0));
-      const vc = Math.max(0, Math.trunc(Number(vcIn.value) || 0));
-      const paid = Math.max(0, Math.trunc(Number(paidIn.value) || 0));
-      const total = fc + vc + row.unpaid_prev_month;
-      const carry = total - paid;
-      totalVal.textContent = signedTaka(total);
-      carryVal.textContent = signedTaka(carry);
-      carryVal.className = carry > 0 ? 'num dp-due' : carry < 0 ? 'num dp-credit' : 'num dp-clear';
-      carryHint.textContent = carry > 0
+      const toCents = (v) => Math.max(0, Math.round((Number(v) || 0) * 100));
+      const fcC = toCents(fcIn.value);
+      const vcC = toCents(vcIn.value);
+      const paidC = toCents(paidIn.value);
+      const prevC = Math.round((Number(row.unpaid_prev_month) || 0) * 100);
+      const totalC = fcC + vcC + prevC;
+      const carryC = totalC - paidC;
+      totalVal.textContent = signedUsd(totalC / 100);
+      carryVal.textContent = signedUsd(carryC / 100);
+      carryVal.className = carryC > 0 ? 'num dp-due' : carryC < 0 ? 'num dp-credit' : 'num dp-clear';
+      carryHint.textContent = carryC > 0
         ? ' (unpaid — carries into next month)'
-        : carry < 0
+        : carryC < 0
           ? ' (credit — reduces next month)'
-          : ' (settled — ৳0 carries forward)';
+          : ' (settled — $0.00 carries forward)';
     }
     [fcIn, vcIn, paidIn].forEach((inp) => inp.addEventListener('input', updatePreview));
     updatePreview();
@@ -216,9 +223,9 @@ export function createDenaPaonaTab() {
           h('span', { class: 'field-label' }, 'Unpaid Prev Month'),
           prevVal),
         h('div', { class: 'field-grid' },
-          field('Fixed Cost (৳)', fcIn),
-          field('Variable Cost (৳)', vcIn),
-          field('Paid by Dhrubo (৳)', paidIn)),
+          field('Fixed Cost ($)', fcIn),
+          field('Variable Cost ($)', vcIn),
+          field('Paid by Dhrubo ($)', paidIn)),
         field('Remarks', remarksIn, 'Max 300 characters.'),
         h('div', { class: 'dp-preview' },
           h('div', { class: 'dp-preview-row' },
@@ -232,9 +239,9 @@ export function createDenaPaonaTab() {
     cancelBtn.addEventListener('click', () => closeDialog(dlg));
     saveBtn.addEventListener('click', async () => {
       const checks = [
-        [fcIn, parseTaka(fcIn, 'Fixed Cost')],
-        [vcIn, parseTaka(vcIn, 'Variable Cost')],
-        [paidIn, parseTaka(paidIn, 'Paid by Dhrubo')],
+        [fcIn, parseUsd(fcIn, 'Fixed Cost')],
+        [vcIn, parseUsd(vcIn, 'Variable Cost')],
+        [paidIn, parseUsd(paidIn, 'Paid by Dhrubo')],
       ];
       for (const [inp, res] of checks) {
         if (!res.ok) {
@@ -274,7 +281,7 @@ export function createDenaPaonaTab() {
       data = res;
       const added = (res.months || []).find((m) => m.month === res.added_month);
       const label = added ? added.label : res.added_month;
-      const fcNote = added && added.fixed_cost ? ` (Fixed Cost carried over: ${taka(added.fixed_cost)})` : '';
+      const fcNote = added && added.fixed_cost ? ` (Fixed Cost carried over: ${usd(added.fixed_cost)})` : '';
       toast(`Added ${label}${fcNote}.`, { kind: 'success' });
       render();
     } catch (err) {
@@ -339,31 +346,31 @@ export function createDenaPaonaTab() {
         : null;
       return h('tr', null,
         h('td', { class: 'nowrap' }, h('strong', null, row.label)),
-        h('td', { class: 'num nowrap' }, taka(row.fixed_cost)),
-        h('td', { class: 'num nowrap' }, taka(row.variable_cost)),
-        h('td', { class: 'num nowrap' }, taka(row.paid_by_dhrubo)),
+        h('td', { class: 'num nowrap' }, usd(row.fixed_cost)),
+        h('td', { class: 'num nowrap' }, usd(row.variable_cost)),
+        h('td', { class: 'num nowrap' }, usd(row.paid_by_dhrubo)),
         h('td', { class: ['num nowrap', unpaidCls] },
-          signedTaka(row.unpaid_prev_month),
+          signedUsd(row.unpaid_prev_month),
           row.unpaid_prev_month < 0 ? h('span', { class: 'dp-tag' }, ' credit') : null),
-        h('td', { class: ['num nowrap', totalCls] }, h('strong', null, signedTaka(row.total_to_pay))),
+        h('td', { class: ['num nowrap', totalCls] }, h('strong', null, signedUsd(row.total_to_pay))),
         h('td', { class: 'dp-remarks' }, row.remarks || '–'),
         canEdit ? h('td', { class: 'pay-actions nowrap' }, h('div', { class: 'dp-actions' }, editBtn, delBtn)) : null);
     });
 
     const footerBalance = s.current_due > 0
-      ? `Due: ${taka(s.current_due)}`
+      ? `Due: ${usd(s.current_due)}`
       : s.current_due < 0
-        ? `Credit: ${signedTaka(s.current_due)}`
-        : 'Settled (৳0)';
+        ? `Credit: ${signedUsd(s.current_due)}`
+        : 'Settled ($0.00)';
 
     const table = labelTable(h('table', { class: 'dash-table dp-table' },
       h('thead', null, h('tr', null, heads.map(([label, num]) => h('th', { class: num ? 'num' : null }, label)))),
       h('tbody', null, bodyRows),
       h('tfoot', null, h('tr', { class: 'dp-foot' },
         h('td', { 'data-label': 'Summary' }, h('strong', null, `Total (${fmtInt(months.length)} ${months.length === 1 ? 'month' : 'months'})`)),
-        h('td', { class: 'num nowrap', 'data-label': 'Fixed Cost' }, h('strong', null, taka(s.total_fixed || 0))),
-        h('td', { class: 'num nowrap', 'data-label': 'Variable Cost' }, h('strong', null, taka(s.total_variable || 0))),
-        h('td', { class: 'num nowrap', 'data-label': 'Paid by Dhrubo' }, h('strong', null, taka(s.total_paid || 0))),
+        h('td', { class: 'num nowrap', 'data-label': 'Fixed Cost' }, h('strong', null, usd(s.total_fixed || 0))),
+        h('td', { class: 'num nowrap', 'data-label': 'Variable Cost' }, h('strong', null, usd(s.total_variable || 0))),
+        h('td', { class: 'num nowrap', 'data-label': 'Paid by Dhrubo' }, h('strong', null, usd(s.total_paid || 0))),
         h('td', { class: 'num nowrap', 'data-label': 'Unpaid Prev Month' }, '–'),
         h('td', { class: ['num nowrap', due.cls], 'data-label': 'Current Balance' }, h('strong', null, footerBalance)),
         h('td', { 'data-label': 'Remarks' }, ''),
@@ -379,15 +386,15 @@ export function createDenaPaonaTab() {
 
     replace(el,
       h('div', { class: 'dash-tiles' },
-        tile('Total Billed', taka(s.total_billed || 0),
-          h('span', null, `Fixed ${taka(s.total_fixed || 0)} + Variable ${taka(s.total_variable || 0)}`)),
-        tile('Paid by Dhrubo', taka(s.total_paid || 0),
+        tile('Total Billed', usd(s.total_billed || 0),
+          h('span', null, `Fixed ${usd(s.total_fixed || 0)} + Variable ${usd(s.total_variable || 0)}`)),
+        tile('Paid by Dhrubo', usd(s.total_paid || 0),
           h('span', null, `${fmtInt(s.month_count || months.length)} ${(s.month_count || months.length) === 1 ? 'month' : 'months'}`)),
         tile('Current Balance', h('span', { class: due.cls }, due.text), h('span', null, due.sub))),
-      card('Dena Paona — Monthly Ledger', [
+      card('Dena Paona — Monthly Ledger (USD)', [
         table,
         h('p', { class: 'hint dp-formula' },
-          'Total to Pay This Month = Fixed Cost + Variable Cost + Unpaid Prev Month. Any unpaid balance (or overpayment credit) at month end carries automatically into the next month.',
+          'All amounts in USD ($). Total to Pay This Month = Fixed Cost + Variable Cost + Unpaid Prev Month. Any unpaid balance (or overpayment credit) at month end carries automatically into the next month.',
           data.updated_at ? ` Last updated ${fmtDateTime(data.updated_at)}.` : ''),
       ], {
         note: canEdit ? 'Head admin can edit; new months carry over Fixed Cost.' : 'Read-only · updated by Head Admin',

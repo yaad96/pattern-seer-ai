@@ -20,7 +20,7 @@ from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFi
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
-from pydantic import BaseModel, Field, StrictInt, ValidationError, field_validator
+from pydantic import BaseModel, Field, StrictFloat, StrictInt, ValidationError, field_validator
 from starlette.background import BackgroundTask
 
 from app import catalog, customers, sheets, sync, usage
@@ -192,16 +192,16 @@ class TrialExtendRequest(BaseModel):
 
 
 class DenaPaonaMonthUpdate(BaseModel):
-    """Head admin update for one month's row in the Dena Paona ledger."""
-    fixed_cost: StrictInt = Field(ge=0, le=DENA_MAX_AMOUNT)
-    variable_cost: StrictInt = Field(ge=0, le=DENA_MAX_AMOUNT)
-    paid_by_dhrubo: StrictInt = Field(ge=0, le=DENA_MAX_AMOUNT)
+    """Head admin update for one month's row in the Dena Paona ledger (USD)."""
+    fixed_cost: StrictInt | StrictFloat = Field(ge=0, le=DENA_MAX_AMOUNT, allow_inf_nan=False)
+    variable_cost: StrictInt | StrictFloat = Field(ge=0, le=DENA_MAX_AMOUNT, allow_inf_nan=False)
+    paid_by_dhrubo: StrictInt | StrictFloat = Field(ge=0, le=DENA_MAX_AMOUNT, allow_inf_nan=False)
     remarks: str = Field(default="", max_length=DENA_MAX_REMARKS)
 
 
 class DenaPaonaAddMonth(BaseModel):
-    """Optional override for the carried-over fixed cost when adding the next month."""
-    fixed_cost: StrictInt | None = Field(default=None, ge=0, le=DENA_MAX_AMOUNT)
+    """Optional override for the carried-over fixed cost when adding the next month (USD)."""
+    fixed_cost: StrictInt | StrictFloat | None = Field(default=None, ge=0, le=DENA_MAX_AMOUNT, allow_inf_nan=False)
 
 
 class CustomerEdit(BaseModel):

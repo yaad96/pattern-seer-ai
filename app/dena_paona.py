@@ -1,8 +1,9 @@
-"""Monthly Dena Paona (partner payables/receivables) ledger persisted in outputs/dena_paona.json.
+"""Monthly Dena Paona (partner payables/receivables) ledger in USD, persisted in outputs/dena_paona.json.
 
-Tracks monthly Fixed Cost, Variable Cost, Paid by Dhrubo, and Remarks starting from December 2026.
+Tracks monthly Fixed Cost, Variable Cost, Paid by Dhrubo, and Remarks in USD ($) starting from December 2026.
+All calculations run in exact integer cents to prevent floating-point drift.
 `unpaid_prev_month` and `total_to_pay` are derived dynamically across the chronological month chain:
-  - Month 0 (December 2026): unpaid_prev_month = 0
+  - Month 0 (December 2026): unpaid_prev_month = 0.0
   - Month i: total_to_pay = fixed_cost + variable_cost + unpaid_prev_month
   - Month i + 1: unpaid_prev_month = total_to_pay(i) - paid_by_dhrubo(i)
     (negative values represent an overpayment credit reducing the next month's total to pay).
@@ -12,16 +13,19 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import os
 import re
 import tempfile
 import threading
 from datetime import datetime, timezone
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 from pathlib import Path
 from typing import Any
 
 log = logging.getLogger("jersey.dena_paona")
 
+CURRENCY = "USD"
 START_MONTH = "2026-12"
 MONTH_RE = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
 MONTH_NAMES = (
@@ -29,9 +33,11 @@ MONTH_NAMES = (
     "January", "February", "March", "April", "May", "June",
     "July", "August", "September", "October", "November", "December",
 )
-MAX_AMOUNT = 100_000_000
+MAX_AMOUNT = 10_000_000
+MAX_CENTS = MAX_AMOUNT * 100
 MAX_REMARKS = 300
 MAX_MONTHS = 240
+_TWO_PLACES = Decimal("0.01")
 
 
 def _utcnow_iso() -> str:
@@ -58,12 +64,26 @@ def next_month_key(ym: str) -> str:
     return f"{year:04d}-{month + 1:02d}"
 
 
-def _clean_amount(value: Any, name: str) -> int:
-    if isinstance(value, bool) or not isinstance(value, int):
-        raise DenaPaonaError(f"{name} must be a whole number in taka.", status=422)
-    if value < 0 or value > MAX_AMOUNT:
-        raise DenaPaonaError(f"{name} must be between 0 and {MAX_AMOUNT:,}.", status=422)
-    return value
+def _to_cents(value: Any, name: str) -> int:
+    if isinstance(value, bool) or not isinstance(value, (int, float, Decimal)):
+        raise DenaPaonaError(f"{name} must be a valid USD amount.", status=422)
+    if isinstance(value, float) and not math.isfinite(value):
+        raise DenaPaonaError(f"{name} must be a finite USD amount.", status=422)
+    try:
+        dec = value if isinstance(value, Decimal) else Decimal(str(value))
+    except InvalidOperation as exc:
+        raise DenaPaonaError(f"{name} must be a valid USD amount.", status=422) from exc
+    if not dec.is_finite():
+        raise DenaPaonaError(f"{name} must be a finite USD amount.", status=422)
+    if dec < 0 or dec > MAX_AMOUNT:
+        raise DenaPaonaError(f"{name} must be between $0 and ${MAX_AMOUNT:,}.", status=422)
+    if dec != dec.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP):
+        raise DenaPaonaError(f"{name} can have at most 2 decimal places.", status=422)
+    return int((dec * 100).to_integral_exact())
+
+
+def _from_cents(cents: int) -> float:
+    return round(cents / 100.0, 2)
 
 
 def _clean_remarks(value: Any) -> str:
@@ -77,12 +97,12 @@ def _clean_remarks(value: Any) -> str:
     return text
 
 
-def _seed_row(month: str = START_MONTH, fixed_cost: int = 0) -> dict[str, Any]:
+def _seed_row(month: str = START_MONTH, fixed_cost: float = 0.0) -> dict[str, Any]:
     return {
         "month": month,
         "fixed_cost": fixed_cost,
-        "variable_cost": 0,
-        "paid_by_dhrubo": 0,
+        "variable_cost": 0.0,
+        "paid_by_dhrubo": 0.0,
         "remarks": "",
         "updated_at": None,
         "updated_by": None,
@@ -98,7 +118,7 @@ class DenaPaonaError(ValueError):
 
 
 class DenaPaonaBook:
-    """Thread-safe, atomically persisted monthly Dena Paona ledger."""
+    """Thread-safe, atomically persisted monthly Dena Paona ledger in USD."""
 
     FILENAME = "dena_paona.json"
 
@@ -148,19 +168,26 @@ class DenaPaonaBook:
                 self._updated_at = ua if isinstance(ua, str) else None
 
     @staticmethod
-    def _coerce_amount(value: Any) -> int:
+    def _coerce_amount(value: Any) -> float:
         if isinstance(value, bool):
-            return 0
+            return 0.0
         try:
-            n = int(value)
-        except (TypeError, ValueError):
-            return 0
-        return max(0, min(MAX_AMOUNT, n))
+            dec = Decimal(str(value))
+        except (InvalidOperation, ValueError):
+            return 0.0
+        if not dec.is_finite():
+            return 0.0
+        cents = int((dec.quantize(_TWO_PLACES, rounding=ROUND_HALF_UP) * 100).to_integral_exact())
+        return _from_cents(max(0, min(MAX_CENTS, cents)))
+
+    @staticmethod
+    def _stored_cents(value: float) -> int:
+        return int((Decimal(str(value)).quantize(_TWO_PLACES, rounding=ROUND_HALF_UP) * 100).to_integral_exact())
 
     def _save_locked(self) -> None:
         self.output_dir.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
-            {"version": 1, "updated_at": self._updated_at, "months": self._months},
+            {"version": 1, "currency": CURRENCY, "updated_at": self._updated_at, "months": self._months},
             indent=2,
             ensure_ascii=False,
         ) + "\n"
@@ -180,30 +207,30 @@ class DenaPaonaBook:
 
     def _view_locked(self, *, can_edit: bool) -> dict[str, Any]:
         rows: list[dict[str, Any]] = []
-        carry = 0
-        total_fixed = 0
-        total_variable = 0
-        total_paid = 0
+        carry_c = 0
+        total_fixed_c = 0
+        total_variable_c = 0
+        total_paid_c = 0
         for idx, entry in enumerate(self._months):
-            fc = entry["fixed_cost"]
-            vc = entry["variable_cost"]
-            paid = entry["paid_by_dhrubo"]
-            unpaid_prev = carry
-            total_to_pay = fc + vc + unpaid_prev
-            closing = total_to_pay - paid
-            carry = closing
-            total_fixed += fc
-            total_variable += vc
-            total_paid += paid
+            fc_c = self._stored_cents(entry["fixed_cost"])
+            vc_c = self._stored_cents(entry["variable_cost"])
+            paid_c = self._stored_cents(entry["paid_by_dhrubo"])
+            unpaid_prev_c = carry_c
+            total_to_pay_c = fc_c + vc_c + unpaid_prev_c
+            closing_c = total_to_pay_c - paid_c
+            carry_c = closing_c
+            total_fixed_c += fc_c
+            total_variable_c += vc_c
+            total_paid_c += paid_c
             rows.append({
                 "month": entry["month"],
                 "label": month_label(entry["month"]),
-                "fixed_cost": fc,
-                "variable_cost": vc,
-                "paid_by_dhrubo": paid,
-                "unpaid_prev_month": unpaid_prev,
-                "total_to_pay": total_to_pay,
-                "closing_balance": closing,
+                "fixed_cost": _from_cents(fc_c),
+                "variable_cost": _from_cents(vc_c),
+                "paid_by_dhrubo": _from_cents(paid_c),
+                "unpaid_prev_month": _from_cents(unpaid_prev_c),
+                "total_to_pay": _from_cents(total_to_pay_c),
+                "closing_balance": _from_cents(closing_c),
                 "remarks": entry["remarks"],
                 "updated_at": entry["updated_at"],
                 "updated_by": entry["updated_by"],
@@ -212,17 +239,18 @@ class DenaPaonaBook:
         last = self._months[-1]
         nxt = next_month_key(last["month"])
         return {
+            "currency": CURRENCY,
             "months": rows,
             "summary": {
-                "total_fixed": total_fixed,
-                "total_variable": total_variable,
-                "total_billed": total_fixed + total_variable,
-                "total_paid": total_paid,
-                "current_due": carry,
+                "total_fixed": _from_cents(total_fixed_c),
+                "total_variable": _from_cents(total_variable_c),
+                "total_billed": _from_cents(total_fixed_c + total_variable_c),
+                "total_paid": _from_cents(total_paid_c),
+                "current_due": _from_cents(carry_c),
                 "month_count": len(rows),
                 "next_month": nxt,
                 "next_month_label": month_label(nxt),
-                "default_next_fixed_cost": last["fixed_cost"],
+                "default_next_fixed_cost": _from_cents(self._stored_cents(last["fixed_cost"])),
                 "can_add": bool(can_edit and len(self._months) < MAX_MONTHS),
             },
             "can_edit": bool(can_edit),
@@ -237,17 +265,17 @@ class DenaPaonaBook:
         self,
         month: str,
         *,
-        fixed_cost: int,
-        variable_cost: int,
-        paid_by_dhrubo: int,
+        fixed_cost: int | float,
+        variable_cost: int | float,
+        paid_by_dhrubo: int | float,
         remarks: str = "",
         by: str = "studio",
     ) -> dict[str, Any]:
         if not MONTH_RE.fullmatch(month):
             raise DenaPaonaError("Invalid month format (expected YYYY-MM).", status=422)
-        fc = _clean_amount(fixed_cost, "Fixed cost")
-        vc = _clean_amount(variable_cost, "Variable cost")
-        paid = _clean_amount(paid_by_dhrubo, "Paid by Dhrubo")
+        fc = _from_cents(_to_cents(fixed_cost, "Fixed cost"))
+        vc = _from_cents(_to_cents(variable_cost, "Variable cost"))
+        paid = _from_cents(_to_cents(paid_by_dhrubo, "Paid by Dhrubo"))
         note = _clean_remarks(remarks)
         with self._lock:
             target = next((m for m in self._months if m["month"] == month), None)
@@ -263,18 +291,22 @@ class DenaPaonaBook:
             self._updated_at = now
             self._save_locked()
             log.info(
-                "dena_paona: %s updated %s (fc=%d, vc=%d, paid=%d)",
+                "dena_paona: %s updated %s (fc=$%.2f, vc=$%.2f, paid=$%.2f)",
                 by, month, fc, vc, paid,
             )
             return self._view_locked(can_edit=True)
 
-    def add_next_month(self, *, fixed_cost: int | None = None, by: str = "studio") -> tuple[str, dict[str, Any]]:
+    def add_next_month(self, *, fixed_cost: int | float | None = None, by: str = "studio") -> tuple[str, dict[str, Any]]:
         with self._lock:
             if len(self._months) >= MAX_MONTHS:
                 raise DenaPaonaError(f"Maximum of {MAX_MONTHS} months reached.", status=409)
             last = self._months[-1]
             nxt = next_month_key(last["month"])
-            fc = last["fixed_cost"] if fixed_cost is None else _clean_amount(fixed_cost, "Fixed cost")
+            fc = (
+                _from_cents(self._stored_cents(last["fixed_cost"]))
+                if fixed_cost is None
+                else _from_cents(_to_cents(fixed_cost, "Fixed cost"))
+            )
             now = _utcnow_iso()
             row = _seed_row(nxt, fixed_cost=fc)
             row["updated_at"] = now
@@ -282,7 +314,7 @@ class DenaPaonaBook:
             self._months.append(row)
             self._updated_at = now
             self._save_locked()
-            log.info("dena_paona: %s added month %s (default fc=%d)", by, nxt, fc)
+            log.info("dena_paona: %s added month %s (default fc=$%.2f)", by, nxt, fc)
             return nxt, self._view_locked(can_edit=True)
 
     def delete_month(self, month: str, *, by: str = "studio") -> dict[str, Any]:
