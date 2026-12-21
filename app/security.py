@@ -24,12 +24,12 @@ from app.sync import token_ok
 SESSION_COOKIE = "jhs_session"
 DEVICE_HEADER = b"x-ps-device"
 SESSION_DAYS = 30
-PUBLIC_PATHS = frozenset({"/api/health", "/login", "/logout", "/api/plugin/login"})
+PUBLIC_PATHS = frozenset({"/api/health", "/login", "/logout", "/api/plugin/login", "/api/feature-names"})
 API_PREFIXES = ("/api/", "/files/")
 # While the site is closed (the dashboard's switch), these still answer everyone: the login page, so the studio login
 # can always get in (a demo sign-in is refused there), signing out, and the health check. (The Mac's report, a POST to
 # /api/sync/report with the sync token, needs no session and is taken while closed too: see _sync_report.)
-OPEN_WHEN_CLOSED = PUBLIC_PATHS
+OPEN_WHEN_CLOSED = frozenset({"/api/health", "/login", "/logout", "/api/plugin/login"})
 
 SECURITY_HEADERS = [
     (b"x-content-type-options", b"nosniff"),
@@ -271,6 +271,8 @@ PARTNER_ROUTES = (
     # (changing a client's max device limit stays head-admin only).
     ("DELETE", re.compile(r"/api/devices/[a-z0-9_-]+/[0-9a-f]{16,64}")),
     ("POST", re.compile(r"/api/devices/[a-z0-9_-]+/reset")),
+    # Documents tab: live-syncing Bangla user manuals (head admin and partner only).
+    ("GET", re.compile(r"/manuals/(tool1|tool2)")),
 )
 
 

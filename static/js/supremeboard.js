@@ -15,7 +15,7 @@
  */
 import { api, loadConfig } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt, storage } from './dom.js';
-import { card, startBoard, taka } from './boards.js';
+import { card, createDocumentsTab, startBoard, taka } from './boards.js';
 import { initDashboard, sum } from './dashboard.js';
 import { initHistory } from './history.js';
 import { TOKEN_ITEMS } from './tokens.js';
@@ -186,18 +186,41 @@ const payBox = h('div');
 const sheetBox = h('div');
 const pricesBox = h('div');
 const deviceLimitBox = h('div');
+const featureNamesBox = h('div');
 const storageBox = h('div');
 const pricingSimBox = card('Pricing & Profit Simulator', [
   h('p', { class: 'hint' }, 'Private interactive pricing calculator for partner discussions (R&D, server, and Illustrator fixed costs) synced live with the Bangla customer pricing page.'),
-  h('div', { style: 'margin-top:10px' },
+  h('div', { style: { 'margin-top': '10px' } },
     h('a', { class: 'btn btn-primary', href: '/pricing-partner' }, icon('chart'), 'Open Pricing Simulator')),
 ], { note: 'Studio login only.' });
-const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, sheetBox,
+const docsTab = createDocumentsTab();
+const settingsTab = h('div', { class: 'dash-body' }, dash.site, payBox, featureNamesBox, sheetBox,
   h('div', { class: 'settings-pair' }, pricesBox, deviceLimitBox),
   h('div', { class: 'settings-pair' }, storageBox, pricingSimBox));
 let pay = null; // GET /api/pay/settings
 let deviceSettings = null; // GET /api/devices/settings
+let featureNamesData = null; // GET /api/feature-names
 let pricesDirty = false;
+
+function broadcastFeatureNames(names) {
+  const payload = {
+    tool1_en: names.tool1_en,
+    tool1_bn: names.tool1_bn,
+    tool2_en: names.tool2_en,
+    tool2_bn: names.tool2_bn,
+    updated_at: names.updated_at || '',
+  };
+  try {
+    localStorage.setItem('ds.feature_names.live', JSON.stringify({ ts: Date.now(), names: payload }));
+  } catch {}
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('ds-feature-names-v1');
+      ch.postMessage({ type: 'feature-names', names: payload });
+      ch.close();
+    }
+  } catch {}
+}
 
 async function loadSettings() {
   freshen(30000);
@@ -206,7 +229,8 @@ async function loadSettings() {
   renderStorage();
   if (!pay) replace(payBox, card('bKash', loadingRow('Loading…')));
   if (!deviceSettings) replace(deviceLimitBox, card('Device limit', loadingRow('Loading…')));
-  const [payRes, devRes] = await Promise.allSettled([api.paySettings(), api.deviceSettings()]);
+  if (!featureNamesData) replace(featureNamesBox, card('Feature names', loadingRow('Loading…')));
+  const [payRes, devRes, fnRes] = await Promise.allSettled([api.paySettings(), api.deviceSettings(), api.featureNames()]);
   if (payRes.status === 'fulfilled') {
     pay = payRes.value;
     renderPay();
@@ -218,6 +242,12 @@ async function loadSettings() {
     renderDeviceSettings();
   } else {
     replace(deviceLimitBox, card('Device limit', callout('error', devRes.reason.message)));
+  }
+  if (fnRes.status === 'fulfilled') {
+    featureNamesData = fnRes.value;
+    renderFeatureNames();
+  } else {
+    replace(featureNamesBox, card('Feature names', callout('error', fnRes.reason.message)));
   }
 }
 
@@ -457,6 +487,69 @@ function renderDeviceSettings() {
   ], { note: 'Only you can change the device limit. Your partner cannot.' }));
 }
 
+function renderFeatureNames() {
+  if (!featureNamesData) {
+    replace(featureNamesBox, card('Feature names', loadingRow('Loading…')));
+    return;
+  }
+  const t1En = inputEl({ id: 'fn-t1-en', maxlength: '60', value: featureNamesData.tool1_en || '', placeholder: 'Image → HD Panel' });
+  const t1Bn = inputEl({ id: 'fn-t1-bn', maxlength: '60', value: featureNamesData.tool1_bn || '', placeholder: 'ছবি → HD প্যানেল' });
+  const t2En = inputEl({ id: 'fn-t2-en', maxlength: '60', value: featureNamesData.tool2_en || '', placeholder: 'Panel → Full Team Print' });
+  const t2Bn = inputEl({ id: 'fn-t2-bn', maxlength: '60', value: featureNamesData.tool2_bn || '', placeholder: 'প্যানেল → ফুল টিম প্রিন্ট' });
+  const saveBtn = h('button', { type: 'submit', class: 'btn btn-primary' }, 'Save feature names');
+  const resetBtn = h('button', { type: 'button', class: 'btn' }, 'Reset defaults');
+  const form = h('form', { class: 'pay-settings' },
+    h('div', { class: 'settings-pair' },
+      field('Feature 1 — English (Photo → Panels)', t1En),
+      field('Feature 1 — Bangla', t1Bn)),
+    h('div', { class: 'settings-pair' },
+      field('Feature 2 — English (Team Print / Roll)', t2En),
+      field('Feature 2 — Bangla', t2Bn)),
+    h('div', { style: { display: 'flex', gap: '8px', 'flex-wrap': 'wrap', 'margin-top': '8px' } }, saveBtn, resetBtn));
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const body = {
+      tool1_en: t1En.value.trim(),
+      tool1_bn: t1Bn.value.trim(),
+      tool2_en: t2En.value.trim(),
+      tool2_bn: t2Bn.value.trim(),
+    };
+    if (!body.tool1_en || !body.tool1_bn || !body.tool2_en || !body.tool2_bn) {
+      toast('Fill in both English and Bangla names for both features.', { kind: 'warning' });
+      return;
+    }
+    setBusy(saveBtn, true, 'Saving…');
+    try {
+      featureNamesData = await api.saveFeatureNames(body);
+      broadcastFeatureNames(featureNamesData);
+      docsTab.apply(featureNamesData);
+      toast('Feature names saved — synced live to plug-in, pricing pages, and HTML manuals.', { kind: 'success' });
+      renderFeatureNames();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (saveBtn.isConnected) setBusy(saveBtn, false);
+    }
+  });
+  resetBtn.addEventListener('click', async () => {
+    setBusy(resetBtn, true, 'Resetting…');
+    try {
+      featureNamesData = await api.resetFeatureNames();
+      broadcastFeatureNames(featureNamesData);
+      docsTab.apply(featureNamesData);
+      toast('Feature names reset to defaults.', { kind: 'success' });
+      renderFeatureNames();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (resetBtn.isConnected) setBusy(resetBtn, false);
+    }
+  });
+  replace(featureNamesBox, card('Feature names (Live Sync)', [
+    h('p', { class: 'hint' }, 'Edit the display names of the two core features here. Changes apply right away in the Illustrator plug-in (on sign-in or Refresh), the partner & customer pricing pages, the customer portal, and the HTML manuals — no code edit needed.'),
+    form,
+    featureNamesData.updated_at ? h('p', { class: 'hint' }, `Last changed ${fmtDateTime(featureNamesData.updated_at)}.`) : null,
+  ], { note: 'Studio login only. Syncs live everywhere.' }));
+}
+
 function renderStorage() {
   if (!report || !report.disk) {
     replace(storageBox, card('Storage', loadingRow('Loading…')));
@@ -497,12 +590,14 @@ board = startBoard({
   extraTabs: [
     { id: 'history', label: 'History', el: historyEl, onShow: showHistory },
     { id: 'costs', label: 'LLM Costs', el: costsTab, onShow: () => show(costsFilters) },
+    { id: 'documents', label: 'Documents', el: docsTab.el, onShow: docsTab.onShow },
     { id: 'settings', label: 'Settings', el: settingsTab, onShow: loadSettings },
   ],
   onRefresh: () => {
     costCache.clear();
     dash.reload();
     if (window.location.hash === '#settings') loadSettings();
+    if (window.location.hash === '#documents') docsTab.refresh();
   },
 });
 renderHealth();

@@ -734,7 +734,7 @@ const BN = new Map(Object.entries({
   'Draws a placeholder pattern locally for demos and tests; no AI is used.': 'ডেমো ও টেস্টের জন্য কম্পিউটারেই একটি নমুনা প্যাটার্ন আঁকে; কোনো এআই ব্যবহার হয় না।',
 
   // --- the Naam-Nambar Tool (naamnumbertool.js; the checks' sentences come from app/naamnumbertool/) ---
-  'Naam-Nambar Tool': 'নাম-নাম্বার টুল',
+  'Naam-Nambar Tool': 'প্যানেল → ফুল টিম প্রিন্ট',
   'Where the design comes from': 'ডিজাইন কোথা থেকে আসবে',
   'My panels': 'আমার প্যানেল',
   'Upload panels': 'প্যানেল আপলোড',
@@ -898,9 +898,9 @@ const BN = new Map(Object.entries({
   'This design has no cut shape of its own to read. A designer\'s PDF has one when the piece is drawn inside its pattern (a clipping mask).': 'এই ডিজাইনে পড়ার মতো নিজস্ব কাটিং শেপ নেই। ডিজাইনারের PDF-এ তা থাকে যখন পিসটি তার প্যাটার্নের ভেতরে আঁকা হয় (ক্লিপিং মাস্ক)।',
   'The size chart\'s shape is not readable.': 'সাইজ চার্টের শেপটি পড়া যাচ্ছে না।',
   'Free': 'ফ্রি',
-  'Naam-Nambar Tool: player list read': 'নাম-নাম্বার টুল: প্লেয়ার লিস্ট পড়া',
-  'Naam-Nambar Tool: print file': 'নাম-নাম্বার টুল: প্রিন্ট ফাইল',
-  'Naam-Nambar Tool: made in Illustrator': 'নাম-নাম্বার টুল: Illustrator-এ বানানো',
+  'Naam-Nambar Tool: player list read': 'প্যানেল → ফুল টিম প্রিন্ট: প্লেয়ার লিস্ট পড়া',
+  'Naam-Nambar Tool: print file': 'প্যানেল → ফুল টিম প্রিন্ট: প্রিন্ট ফাইল',
+  'Naam-Nambar Tool: made in Illustrator': 'প্যানেল → ফুল টিম প্রিন্ট: Illustrator-এ বানানো',
   'Print file (names and numbers)': 'প্রিন্ট ফাইল (নাম ও নাম্বার)',
   'Jersey sizes (S to 2XL)': 'জার্সির সাইজ (S থেকে 2XL)',
   'Sample blocks (made-up sizes)': 'নমুনা ব্লক (বানানো সাইজ)',
@@ -1377,6 +1377,17 @@ const observer = new MutationObserver((mutations) => {
   }
   observer.takeRecords(); // drop mutations queued by our own text/attribute writes
 });
+export function setFeatureNames(names) {
+  if (!names || typeof names !== 'object') return;
+  const t2Bn = (typeof names.tool2_bn === 'string' && names.tool2_bn.trim()) ? names.tool2_bn.trim() : 'প্যানেল → ফুল টিম প্রিন্ট';
+  EXACT['Naam-Nambar Tool'] = t2Bn;
+  EXACT['Naam-Nambar Tool: player list read'] = `${t2Bn}: প্লেয়ার লিস্ট পড়া`;
+  EXACT['Naam-Nambar Tool: print file'] = `${t2Bn}: প্রিন্ট ফাইল`;
+  EXACT['Naam-Nambar Tool: made in Illustrator'] = `${t2Bn}: Illustrator-এ বানানো`;
+  translateTree(document.body);
+  observer.takeRecords();
+}
+
 observer.observe(document.documentElement, {
   childList: true,
   subtree: true,

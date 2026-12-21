@@ -347,6 +347,21 @@ export const api = {
     return request('POST', '/api/devices/settings', { json: { default_max_devices: defaultMaxDevices } });
   },
 
+  /** GET /api/feature-names -> {tool1_en, tool1_bn, tool2_en, tool2_bn, defaults, updated_at}. */
+  featureNames() {
+    return request('GET', '/api/feature-names');
+  },
+
+  /** PUT /api/admin/feature-names -> save live-synced names for both features (head admin only). */
+  saveFeatureNames(names) {
+    return request('PUT', '/api/admin/feature-names', { json: names });
+  },
+
+  /** POST /api/admin/feature-names/reset -> restore default feature names (head admin only). */
+  resetFeatureNames() {
+    return request('POST', '/api/admin/feature-names/reset');
+  },
+
   /** DELETE /api/devices/{slug}/{deviceId} -> {ok, removed, devices}: remove one registered computer (head admin and partner). */
   removeClientDevice(slug, deviceId) {
     return request('DELETE', `/api/devices/${seg(slug)}/${seg(deviceId)}`);

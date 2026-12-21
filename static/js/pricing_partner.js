@@ -4,7 +4,10 @@
 
 import {
   computeMetrics,
+  createFeatureNamesSync,
   createSyncBus,
+  DEFAULT_FEATURE_NAMES,
+  fetchFeatureNames,
   fetchPricingModel,
   fmtInt,
   fmtPct,
@@ -21,6 +24,7 @@ const syncStatusEl = document.getElementById('syncStatus');
 const resetBtn = document.getElementById('resetBtn');
 
 let model = null;
+let fn = { ...DEFAULT_FEATURE_NAMES };
 let viewMode = 'both'; // 'real' | 'stress' | 'both'
 let saveTimer = 0;
 let saveSeq = 0;
@@ -263,14 +267,14 @@ function buildLayout() {
 
     h('div', { class: 'p-section-label' }, 'Monthly Plans (2 Tiers · Policy 2 Machine-Locked)'),
     h('div', { class: 'p-fields cols-3' },
-      numField('nnt_price', 'Tier 1: NNT-Only Price', { prefix: '৳', step: '100' }),
-      numField('combo_price', 'Tier 2: NNT + PS Combo', { prefix: '৳', step: '100' }),
+      numField('nnt_price', `Tier 1: ${fn.tool2_en} Only`, { prefix: '৳', step: '100' }),
+      numField('combo_price', 'Tier 2: Full Studio Combo (Both)', { prefix: '৳', step: '100' }),
       numField('base_devices', 'Included Locked PCs', { suffix: 'PCs', step: '1', min: '1', max: '20' })),
     h('div', { class: 'p-fields cols-4', style: 'margin-top:10px' },
       numField('combo_tokens', 'Combo Tokens/mo', { step: '100' }),
       numField('combo_rollover', 'Rollover Cap', { step: '50' }),
       numField('combo_extra_per_100', 'Combo Extra/100', { prefix: '৳', step: '5' }),
-      numField('nnt_fair_reads', 'NNT AI List Reads/mo', { step: '50' })),
+      numField('nnt_fair_reads', `${fn.tool2_en} AI List Reads/mo`, { step: '50' })),
     bundleNoteEl,
 
     h('div', { class: 'p-section-label' }, 'Extra Locked-Computer Seats (Policy 2 Add-on)'),
@@ -285,12 +289,12 @@ function buildLayout() {
     h('div', { class: 'p-fields cols-4' },
       numField('trial_price', 'Trial Price', { prefix: '৳', step: '50' }),
       numField('trial_tokens', 'Trial Tokens', { step: '50' }),
-      numField('trial_days', 'Trial NNT Days', { suffix: 'days', min: '1' }),
+      numField('trial_days', `Trial ${fn.tool2_en} Days`, { suffix: 'days', min: '1' }),
       numField('trial_devices', 'Trial Locked PCs', { suffix: 'PC', min: '1', max: '10' })),
     checkField('trial_upgrade_credit', 'Upgrade hook: credit full trial price toward Month 1 if they upgrade to either monthly plan within trial days'),
     trialNoteEl,
 
-    h('div', { class: 'p-section-label' }, 'Per-Job Multi-Panel Discount (PatternSeer Tokens)'),
+    h('div', { class: 'p-section-label' }, `Per-Job Multi-Panel Discount (${fn.tool1_en} Tokens)`),
     h('div', { class: 'p-fields cols-3' },
       numField('job_1_panel', '1 AI Panel', { suffix: 'tk', step: '5' }),
       numField('job_2_panels', '2 AI Panels', { suffix: 'tk', step: '5' }),
@@ -617,9 +621,18 @@ resetBtn.addEventListener('click', async () => {
   }
 });
 
+createFeatureNamesSync((incoming) => {
+  fn = incoming;
+  if (model) {
+    buildLayout();
+    renderExpenseRows();
+    renderCalculations();
+  }
+});
+
 async function boot() {
   try {
-    model = await fetchPricingModel();
+    [model, fn] = await Promise.all([fetchPricingModel(), fetchFeatureNames()]);
     buildLayout();
     renderExpenseRows();
     renderCalculations();

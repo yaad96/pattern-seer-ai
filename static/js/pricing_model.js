@@ -3,6 +3,59 @@
 
 export const SYNC_CHANNEL = 'ds-pricing-model-v1';
 export const SYNC_STORAGE_KEY = 'ds.pricing.model.live';
+export const FEATURE_NAMES_CHANNEL = 'ds-feature-names-v1';
+export const FEATURE_NAMES_STORAGE_KEY = 'ds.feature_names.live';
+
+export const DEFAULT_FEATURE_NAMES = {
+  tool1_en: 'Image → HD Panel',
+  tool1_bn: 'ছবি → HD প্যানেল',
+  tool2_en: 'Panel → Full Team Print',
+  tool2_bn: 'প্যানেল → ফুল টিম প্রিন্ট',
+};
+
+export function normalizeFeatureNames(raw) {
+  const src = (raw && typeof raw === 'object') ? raw : {};
+  return {
+    tool1_en: (typeof src.tool1_en === 'string' && src.tool1_en.trim()) ? src.tool1_en.trim() : DEFAULT_FEATURE_NAMES.tool1_en,
+    tool1_bn: (typeof src.tool1_bn === 'string' && src.tool1_bn.trim()) ? src.tool1_bn.trim() : DEFAULT_FEATURE_NAMES.tool1_bn,
+    tool2_en: (typeof src.tool2_en === 'string' && src.tool2_en.trim()) ? src.tool2_en.trim() : DEFAULT_FEATURE_NAMES.tool2_en,
+    tool2_bn: (typeof src.tool2_bn === 'string' && src.tool2_bn.trim()) ? src.tool2_bn.trim() : DEFAULT_FEATURE_NAMES.tool2_bn,
+  };
+}
+
+export async function fetchFeatureNames() {
+  try {
+    const res = await fetch('/api/feature-names', { cache: 'no-store' });
+    if (!res.ok) return { ...DEFAULT_FEATURE_NAMES };
+    return normalizeFeatureNames(await res.json());
+  } catch {
+    return { ...DEFAULT_FEATURE_NAMES };
+  }
+}
+
+export function createFeatureNamesSync(onNames) {
+  let channel = null;
+  if (typeof BroadcastChannel !== 'undefined') {
+    try {
+      channel = new BroadcastChannel(FEATURE_NAMES_CHANNEL);
+      channel.onmessage = (ev) => {
+        if (ev.data && ev.data.type === 'feature-names' && ev.data.names) {
+          onNames(normalizeFeatureNames(ev.data.names));
+        }
+      };
+    } catch {
+      channel = null;
+    }
+  }
+  window.addEventListener('storage', (ev) => {
+    if (ev.key !== FEATURE_NAMES_STORAGE_KEY || !ev.newValue) return;
+    try {
+      const parsed = JSON.parse(ev.newValue);
+      if (parsed && parsed.names) onNames(normalizeFeatureNames(parsed.names));
+    } catch {}
+  });
+  return { close() { if (channel) try { channel.close(); } catch {} } };
+}
 
 export const BN_DIGITS = ['০', '১', '২', '৩', '৪', '৫', '৬', '৭', '৮', '৯'];
 

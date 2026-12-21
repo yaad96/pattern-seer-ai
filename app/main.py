@@ -27,6 +27,7 @@ from app import catalog, customers, sheets, sync, usage
 from app.clients import ClientBrand, brand_for_path, brand_page, load_clients, login_branding, plugin_brand, theme
 from app.config import BASE_DIR, SHEET_KEY_FILE, Settings, get_settings
 from app.devices import MAX_MAX_DEVICES, MIN_MAX_DEVICES, DeviceBook, normalize_device_id
+from app.feature_names import FeatureNamesStore
 from app.imaging.io import ImageInputError, load_upload
 from app.payments import PayBook, PayError, reason_text
 from app.pipeline import JobError, JobManager, derives_back, uses_back_picture
@@ -62,6 +63,11 @@ from app.tokens import MAX_PRICE, NotEnoughTokens, TokenBook, item_of, load_pric
 __version__ = "1.0.0"
 STATIC_DIR = BASE_DIR / "static"
 PAGES_DIR = BASE_DIR / "app" / "pages"
+MANUALS_DIR = BASE_DIR / "manuals"
+MANUAL_FILES: dict[str, str] = {
+    "tool1": "image_to_hd_panel_manual_bn.html",
+    "tool2": "panel_to_full_team_print_manual_bn.html",
+}
 
 MEDIA_TYPES = {
     ".png": "image/png",
@@ -410,6 +416,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         site.reload()
         pays.reload()
         pricing_model.reload()
+        feature_names.reload()
         repaired = pays.repair(book.by_request)  # approved just as the last server stopped: the tokens are in the ledger
         if repaired:
             log.warning("payments: %d payment(s) whose tokens were already added are now marked approved", repaired)
@@ -480,6 +487,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.site = site
     pricing_model = PricingModelStore(settings.output_dir)
     app.state.pricing_model = pricing_model
+    feature_names = FeatureNamesStore(settings.output_dir)
+    app.state.feature_names = feature_names
     # The client pages /client_<name> and their own logins (app/clients.py): those written by hand in the git-ignored
     # client_assets/, then those made on the dashboards (app/customers.py, in <output_dir>/clients/). `clients` and
     # `logins` are the app's own, shared with the middleware: the builder adds to them while the app runs.
@@ -705,6 +714,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "naam_nambar": features["naam_nambar"],  # the demo page shows the Naam-Nambar Tool...
             "naam_nambar_clients": features["naam_nambar"] and settings.naam_nambar_clients,  # ...the client pages too
             "site_closed": site.closed,  # the studio pages show a reminder banner while the site is closed
+            "feature_names": feature_names.public(),  # live-editable names for the two core tools
             "catalog": catalog.as_dict(),
             "defaults": {
                 "recreate": RecreateOptions().model_dump(mode="json"),
@@ -2129,6 +2139,46 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if is_limited(request):
             raise limited_refusal(request)
         return pricing_model.reset()
+
+    @app.get("/api/feature-names")
+    async def feature_names_get() -> JSONResponse:
+        """Live display names for the two studio features (CORS-enabled so offline HTML manuals can sync)."""
+        return JSONResponse(
+            feature_names.get(),
+            headers={"Access-Control-Allow-Origin": "*", "Cache-Control": "no-cache"},
+        )
+
+    @app.put("/api/admin/feature-names")
+    async def feature_names_put(request: Request, body: dict) -> dict:
+        """Persist live-edited feature names from Supreme Dashboard Settings (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        try:
+            return feature_names.save(body)
+        except ValueError as exc:
+            raise HTTPException(422, str(exc)) from exc
+
+    @app.post("/api/admin/feature-names/reset")
+    async def feature_names_reset(request: Request) -> dict:
+        """Reset feature names back to defaults (head admin only)."""
+        if is_limited(request):
+            raise limited_refusal(request)
+        return feature_names.reset()
+
+    @app.get("/manuals/{key}", include_in_schema=False)
+    async def manual_document(request: Request, key: str, download: bool = False) -> FileResponse:
+        """Live-syncing Bangla HTML user manuals for the Supreme and Partner dashboards (Documents tab)."""
+        studio_or_partner(request)
+        filename = MANUAL_FILES.get(key)
+        if not filename:
+            raise HTTPException(404, "Manual not found.")
+        path = MANUALS_DIR / filename
+        if not path.is_file():
+            raise HTTPException(404, "Manual file is not available on this server.")
+        headers = {"Cache-Control": "no-cache"}
+        if download:
+            return FileResponse(path, media_type="text/html; charset=utf-8", filename=filename, headers=headers)
+        return FileResponse(path, media_type="text/html; charset=utf-8", headers=headers)
 
     app.mount("/static", NoCacheStaticFiles(directory=STATIC_DIR), name="static")
     return app

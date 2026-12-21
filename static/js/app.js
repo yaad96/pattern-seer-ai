@@ -3,7 +3,7 @@
  * Design; a client's page also has its own History and Customer dashboard) and routes pasted or dropped images to
  * the active tab. The head admin's History is a tab of the Supreme dashboard since 2026-11-25.
  */
-import './i18n.js';
+import { setFeatureNames } from './i18n.js';
 import { api, loadConfig } from './api.js';
 import { h, icon, replace, storage, imageFilesFrom, hasFiles } from './dom.js';
 import { initDesign } from './design.js';
@@ -183,6 +183,7 @@ async function boot() {
   let config;
   try {
     config = await loadConfig();
+    if (config && config.feature_names) setFeatureNames(config.feature_names);
   } catch (err) {
     renderBootError(bootEl, err.message);
     return;

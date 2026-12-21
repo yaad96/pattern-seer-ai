@@ -53,6 +53,98 @@ export function card(title, body, { note, actions, bodyClass } = {}) {
     h('div', { class: ['card-body', bodyClass] }, body));
 }
 
+const DEFAULT_FEATURE_NAMES = {
+  tool1_en: 'Image → HD Panel',
+  tool1_bn: 'ছবি → HD প্যানেল',
+  tool2_en: 'Panel → Full Team Print',
+  tool2_bn: 'প্যানেল → ফুল টিম প্রিন্ট',
+};
+
+/**
+ * Shared "Documents" tab for both the Supreme dashboard and Partner dashboard:
+ * opens or downloads the two live-syncing Bangla HTML user manuals from anywhere.
+ */
+export function createDocumentsTab() {
+  let names = { ...DEFAULT_FEATURE_NAMES };
+  const el = h('div', { class: 'dash-body' });
+
+  function manualCard({ key, titleEn, titleBn, summary }) {
+    const openLink = h('a', {
+      class: 'btn btn-primary',
+      href: `/manuals/${key}`,
+      target: '_blank',
+      rel: 'noopener',
+    }, icon('external'), 'Open manual');
+    const dlLink = h('a', {
+      class: 'btn',
+      href: `/manuals/${key}?download=1`,
+    }, icon('download'), 'Download HTML');
+    return card(`${titleEn} — User Manual`, [
+      h('p', { class: 'hint' }, summary),
+      h('div', { style: { display: 'flex', gap: '8px', 'flex-wrap': 'wrap', 'margin-top': '12px' } },
+        openLink, dlLink),
+    ], { note: titleBn });
+  }
+
+  function render() {
+    replace(el,
+      h('div', { class: 'settings-pair' },
+        manualCard({
+          key: 'tool1',
+          titleEn: names.tool1_en,
+          titleBn: names.tool1_bn,
+          summary: '6-page Bangla visual guide: photo upload, crop & rotate, half vs full sleeve, 3 gradient modes, and opening print-ready panels in Illustrator.',
+        }),
+        manualCard({
+          key: 'tool2',
+          titleEn: names.tool2_en,
+          titleBn: names.tool2_bn,
+          summary: '6-page Bangla visual guide: Front/Back setup, sample style sync, player lists, size charts, box vs cut-out shapes, and 64" roll print files.',
+        })),
+      h('p', { class: 'hint' }, 'Both manuals reflect your latest feature names automatically. Open a manual and click “PDF সেভ / প্রিন্ট করুন” at the top to save or share as a 6-page A4 PDF.'));
+  }
+
+  function apply(next) {
+    if (!next || typeof next !== 'object') return;
+    names = {
+      tool1_en: (typeof next.tool1_en === 'string' && next.tool1_en.trim()) || names.tool1_en,
+      tool1_bn: (typeof next.tool1_bn === 'string' && next.tool1_bn.trim()) || names.tool1_bn,
+      tool2_en: (typeof next.tool2_en === 'string' && next.tool2_en.trim()) || names.tool2_en,
+      tool2_bn: (typeof next.tool2_bn === 'string' && next.tool2_bn.trim()) || names.tool2_bn,
+    };
+    render();
+  }
+
+  async function refresh() {
+    try {
+      const data = await api.featureNames();
+      apply(data);
+    } catch (_) {
+      /* keep defaults or last known names if offline */
+    }
+  }
+
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel('ds-feature-names-v1');
+      ch.addEventListener('message', (ev) => {
+        if (ev && ev.data && ev.data.names) apply(ev.data.names);
+      });
+    }
+  } catch (_) { /* ignore */ }
+  window.addEventListener('storage', (ev) => {
+    if (ev && ev.key === 'ds.feature_names.live' && ev.newValue) {
+      try {
+        const parsed = JSON.parse(ev.newValue);
+        if (parsed && parsed.names) apply(parsed.names);
+      } catch (_) { /* ignore */ }
+    }
+  });
+
+  render();
+  return { el, onShow: refresh, refresh, apply };
+}
+
 /** The day a job is listed under: its day in Dhaka, the first of the app's two clocks (dom.js). */
 function dayOf(iso) {
   return dayIn(iso, DHAKA);

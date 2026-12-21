@@ -4,7 +4,10 @@
 
 import {
   computeMetrics,
+  createFeatureNamesSync,
   createSyncBus,
+  DEFAULT_FEATURE_NAMES,
+  fetchFeatureNames,
   fetchPricingModel,
   fmtInt,
   fmtTaka,
@@ -18,6 +21,7 @@ const livePillEl = document.getElementById('livePill');
 const printBtn = document.getElementById('printBtn');
 
 let model = null;
+let fn = { ...DEFAULT_FEATURE_NAMES };
 
 function bnRoundPct(val) {
   const r = Math.round(val * 10) / 10;
@@ -109,38 +113,38 @@ function render(m) {
       h('p', { class: 'c-trial-desc' },
         `পাচ্ছেন ${fmtInt(m.trial_tokens, true)} টোকেন`
         + (trialSets > 0 ? ` (${fmtInt(trialSets, true)}টি ফুল জার্সি সেট বা প্রায় ${fmtInt(trialPanels, true)}টি প্যানেল)` : '')
-        + ` এবং টানা ${fmtInt(m.trial_days, true)} দিন আনলিমিটেড নাম-নাম্বার টুল ব্যবহারের সুযোগ।`)),
+        + ` এবং টানা ${fmtInt(m.trial_days, true)} দিন আনলিমিটেড ${fn.tool2_bn} ব্যবহারের সুযোগ।`)),
     h('div', { class: 'c-trial-price-box' },
       h('div', { class: 'c-trial-amount' }, fmtTaka(m.trial_price, true)),
-      h('div', { class: 'c-trial-once' }, `${fmtInt(m.trial_tokens, true)} টোকেন + ${fmtInt(m.trial_days, true)} দিন NNT`)),
+      h('div', { class: 'c-trial-once' }, `${fmtInt(m.trial_tokens, true)} টোকেন + ${fmtInt(m.trial_days, true)} দিন ${fn.tool2_bn}`)),
     m.trial_upgrade_credit
       ? h('div', { class: 'c-trial-hook' },
         `★ স্পেশাল বোনাস: ${fmtInt(m.trial_days, true)} দিনের মধ্যে যেকোনো মাসিক প্যাকে আপগ্রেড করলে `
         + `ট্রায়ালের ${fmtTaka(m.trial_price, true)} পুরোটা প্রথম মাসের বিলে অ্যাডজাস্ট হয়ে যাবে `
-        + `(নাম-নাম্বার প্রো মাত্র ${fmtTaka(month1NntAfterCredit, true)} অথবা কম্বো মাত্র ${fmtTaka(month1ComboAfterCredit, true)})!`)
+        + `(${fn.tool2_bn} প্রো মাত্র ${fmtTaka(month1NntAfterCredit, true)} অথবা কম্বো মাত্র ${fmtTaka(month1ComboAfterCredit, true)})!`)
       : null);
 
-  // 2 Monthly Plans (Tier 1: NNT Pro, Tier 2: Complete Studio Combo)
+  // 2 Monthly Plans (Tier 1: Feature 2 Pro, Tier 2: Complete Studio Combo)
   const nntCard = h('article', { class: 'c-plan' },
-    h('span', { class: 'c-plan-badge' }, 'শুধু নাম-নাম্বার টুল'),
-    h('h3', null, 'নাম-নাম্বার প্রো'),
+    h('span', { class: 'c-plan-badge' }, `শুধু ${fn.tool2_bn}`),
+    h('h3', null, `${fn.tool2_bn} প্রো`),
     h('p', { class: 'c-plan-sub' }, 'যাঁদের নিজস্ব ডিজাইনার আছে, কিন্তু প্রতি অর্ডারে নাম-নাম্বার ও সাইজ বসাতে অনেক সময় চলে যায়।'),
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.nnt_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস (ফিক্সড)')),
     h('div', { class: 'c-plan-device-pill' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
-      h('li', null, h('strong', null, 'আনলিমিটেড নাম-নাম্বার ও সাইজ লেআউট'), ' — যত ইচ্ছা টিম অর্ডার'),
+      h('li', null, h('strong', null, `আনলিমিটেড ${fn.tool2_bn} ও সাইজ লেআউট`), ' — যত ইচ্ছা টিম অর্ডার'),
       h('li', null, 'সরাসরি ', h('strong', null, 'Adobe Illustrator প্লাগ-ইন'), ' — ৫ মিনিটেই সেটআপ'),
       h('li', null, `এলোমেলো WhatsApp / Excel লিস্ট অটো-রিড (মাসে ${fmtInt(m.nnt_fair_reads, true)} বার পর্যন্ত)`),
       h('li', null, 'বাংলা ও ইংরেজি নাম্বার, নিজের ফন্ট/রং/লোগো অটুট রেখেই প্রিন্ট-রেডি AI, EPS ও PDF'),
       h('li', null, `প্রতি ${fmtInt(swapMonths, true)} মাসে ১ বার ফ্রি কম্পিউটার পরিবর্তনের সুবিধা`),
-      h('li', { class: 'is-off' }, 'প্যাটার্নসিয়ার (ছবি থেকে প্যানেল) এই প্যাকে নেই')));
+      h('li', { class: 'is-off' }, `${fn.tool1_bn} এই প্যাকে নেই`)));
 
   const comboCard = h('article', { class: 'c-plan is-featured' },
     h('span', { class: 'c-plan-badge' }, '★ সবচেয়ে জনপ্রিয় · বেস্ট ভ্যালু'),
     h('h3', null, 'কমপ্লিট স্টুডিও কম্বো'),
-    h('p', { class: 'c-plan-sub' }, 'নাম-নাম্বার টুল + প্যাটার্নসিয়ার একসাথে — পুরো জার্সি ফ্যাক্টরির ডিজাইন ও প্রোডাকশন সমাধান।'),
+    h('p', { class: 'c-plan-sub' }, `${fn.tool1_bn} + ${fn.tool2_bn} একসাথে — পুরো জার্সি ফ্যাক্টরির ডিজাইন ও প্রোডাকশন সমাধান।`),
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.combo_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস')),
@@ -152,8 +156,8 @@ function render(m) {
       : null,
     h('div', { class: 'c-plan-device-pill is-accent' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
-      h('li', null, h('strong', null, 'নাম-নাম্বার প্রো-এর সব সুবিধা'), ' — আনলিমিটেড টিম লেআউট'),
-      h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} প্যাটার্নসিয়ার টোকেন / মাস`),
+      h('li', null, h('strong', null, `${fn.tool2_bn} প্রো-এর সব সুবিধা`), ' — আনলিমিটেড টিম লেআউট'),
+      h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} ${fn.tool1_bn} টোকেন / মাস`),
         (comboDelta > 0 ? ` — মাত্র ${fmtTaka(comboDelta, true)} বাড়িয়ে ` : ' ')
         + `(${fmtInt(comboSets, true)}টি ফুল সেট বা প্রায় ${fmtInt(comboPanels, true)}টি প্যানেল)`),
       h('li', null, 'ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ — এডিটেবল ভেক্টর EPS ও Raster EPS'),
@@ -191,7 +195,7 @@ function render(m) {
 
   // Per-job multi-panel discount (NO Design Message!)
   const jobsSection = h('section', { class: 'c-box' },
-    h('h2', null, 'প্যাটার্নসিয়ার: একসাথে বেশি প্যানেল বানালে খরচ আরও কম'),
+    h('h2', null, `${fn.tool1_bn}: একসাথে বেশি প্যানেল বানালে খরচ আরও কম`),
     h('p', { class: 'c-box-sub' },
       tkRate > 0
         ? `কম্বো প্যাকে ১ টোকেন = মাত্র ${fmtBnRate(tkRate)} — একই জবে ২টি বা ৩টি প্যানেল একসাথে বানালে প্রতিটি কাজের আসল খরচ দেখুন:`
@@ -271,13 +275,22 @@ createSyncBus((incoming) => {
   }
 });
 
+createFeatureNamesSync((incoming) => {
+  fn = incoming;
+  if (model) render(model);
+  if (livePillEl) {
+    livePillEl.textContent = 'লাইভ আপডেট হয়েছে ✓';
+    livePillEl.className = 'p-pill is-good';
+  }
+});
+
 if (printBtn) {
   printBtn.addEventListener('click', () => window.print());
 }
 
 async function boot() {
   try {
-    model = await fetchPricingModel();
+    [model, fn] = await Promise.all([fetchPricingModel(), fetchFeatureNames()]);
     render(model);
   } catch (err) {
     replace(sheetEl, h('div', { style: 'padding:36px;text-align:center;color:#b91c1c;font-weight:600' },

@@ -9,12 +9,13 @@
  */
 import { loadConfig } from './api.js';
 import { h, icon, replace } from './dom.js';
-import { startBoard } from './boards.js';
+import { createDocumentsTab, startBoard } from './boards.js';
 import { initHistory } from './history.js';
 import { callout, loadingRow } from './ui.js';
 
 const historyEl = h('div', null, loadingRow('Loading…'));
 let history = null;
+const docsTab = createDocumentsTab();
 
 async function showHistory() {
   if (!history) {
@@ -36,5 +37,11 @@ startBoard({
   headerLinks: (overview) => (overview.can_take_back
     ? [h('a', { class: 'btn btn-sm btn-ghost', href: '/supreme-dashboard' }, icon('arrow-left'), 'Supreme dashboard')]
     : []),
-  extraTabs: [{ id: 'history', label: 'History', el: historyEl, onShow: showHistory }],
+  extraTabs: [
+    { id: 'history', label: 'History', el: historyEl, onShow: showHistory },
+    { id: 'documents', label: 'Documents', el: docsTab.el, onShow: docsTab.onShow },
+  ],
+  onRefresh: () => {
+    if (window.location.hash === '#documents') docsTab.refresh();
+  },
 });

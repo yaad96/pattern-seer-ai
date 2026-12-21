@@ -775,3 +775,135 @@ def test_panel_style_gradient_modes_and_prompt_selection(tmp_path):
             data={"options": json.dumps({"mode": "panels", "panel_style": "unknown"})},
         )
         assert bad.status_code in (400, 422)
+
+
+def test_feature_names_live_sync_and_auth(tmp_path) -> None:
+    """Head admin edits feature names -> reflected in /api/feature-names (CORS) & /api/config; partner/demo cannot edit."""
+    settings = make_settings(
+        tmp_path,
+        app_password="studio-secret",
+        demo_password="demo-secret",
+        partner_password="partner-secret",
+    )
+    with TestClient(create_app(settings)) as c:
+        # Public read with CORS header (offline HTML manuals sync without login)
+        pub = c.get("/api/feature-names")
+        assert pub.status_code == 200
+        assert pub.headers.get("access-control-allow-origin") == "*"
+        assert pub.json()["tool1_en"] == "Image → HD Panel"
+        assert pub.json()["tool2_en"] == "Panel → Full Team Print"
+
+        # Unauthenticated PUT rejected
+        assert c.put("/api/admin/feature-names", json={"tool1_en": "X"}).status_code == 401
+
+        # Partner cannot edit
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
+        assert c.put("/api/admin/feature-names", json={"tool1_en": "X", "tool1_bn": "X", "tool2_en": "Y", "tool2_bn": "Y"}).status_code == 403
+
+        # Studio head admin saves custom names -> reflected in /api/feature-names & /api/config
+        assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
+        saved = c.put(
+            "/api/admin/feature-names",
+            json={"tool1_en": "HDify", "tool1_bn": "এইচডি-ফাই", "tool2_en": "Rollify", "tool2_bn": "রোলিফাই"},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["tool1_en"] == "HDify"
+        assert saved.json()["updated_at"]
+
+        cfg = c.get("/api/config")
+        assert cfg.status_code == 200
+        assert cfg.json()["feature_names"] == {
+            "tool1_en": "HDify",
+            "tool1_bn": "এইচডি-ফাই",
+            "tool2_en": "Rollify",
+            "tool2_bn": "রোলিফাই",
+        }
+
+        # Validation rejects empty name
+        assert c.put("/api/admin/feature-names", json={"tool1_en": "  ", "tool1_bn": "a", "tool2_en": "b", "tool2_bn": "c"}).status_code == 422
+
+        # Reset restores defaults
+        rst = c.post("/api/admin/feature-names/reset")
+        assert rst.status_code == 200
+        assert rst.json()["tool1_en"] == "Image → HD Panel"
+        assert c.get("/api/config").json()["feature_names"]["tool2_bn"] == "প্যানেল → ফুল টিম প্রিন্ট"
+
+
+def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
+    """Manuals in Documents tab are accessible only to Head Admin and Partner, never clients/demo/logged-out/closed."""
+    import app.main as main_mod
+
+    manuals_dir = tmp_path / "manuals"
+    manuals_dir.mkdir()
+    (manuals_dir / "image_to_hd_panel_manual_bn.html").write_text(
+        "<!doctype html><html><body data-manual-key=\"tool1_bn\">Tool1 Manual</body></html>", encoding="utf-8"
+    )
+    (manuals_dir / "panel_to_full_team_print_manual_bn.html").write_text(
+        "<!doctype html><html><body data-manual-key=\"tool2_bn\">Tool2 Manual</body></html>", encoding="utf-8"
+    )
+    monkeypatch.setattr(main_mod, "MANUALS_DIR", manuals_dir)
+
+    settings = make_settings(
+        tmp_path,
+        app_password="studio-secret",
+        demo_password="demo-secret",
+        partner_password="partner-secret",
+    )
+    with TestClient(create_app(settings)) as c:
+        # Unauthenticated redirects to login
+        r = c.get("/manuals/tool1", follow_redirects=False)
+        assert r.status_code == 303
+        assert r.headers["location"] == "/login?next=%2Fmanuals%2Ftool1"
+
+        # Demo login blocked from manuals
+        assert c.post("/login", data={"username": "demo", "password": "demo-secret"}, follow_redirects=False).status_code == 303
+        r_demo = c.get("/manuals/tool1", follow_redirects=False)
+        assert r_demo.status_code == 303
+        assert r_demo.headers["location"] == "/customerep"
+
+        # Client login routes never allow /manuals/*
+        from app.security import _allows, client_routes
+        assert not _allows(client_routes("amfg"), "GET", "/manuals/tool1")
+        assert not _allows(client_routes("amfg"), "GET", "/manuals/tool2")
+
+        # Partner login can open both manuals inline and download HTML, but not unknown keys
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
+        p1 = c.get("/manuals/tool1")
+        assert p1.status_code == 200
+        assert "text/html" in p1.headers["content-type"]
+        assert "Tool1 Manual" in p1.text
+        assert "attachment" not in p1.headers.get("content-disposition", "")
+
+        p2_dl = c.get("/manuals/tool2?download=1")
+        assert p2_dl.status_code == 200
+        assert "attachment" in p2_dl.headers.get("content-disposition", "")
+        assert "panel_to_full_team_print_manual_bn.html" in p2_dl.headers.get("content-disposition", "")
+        assert "Tool2 Manual" in p2_dl.text
+
+        p_bad = c.get("/manuals/other", follow_redirects=False)
+        assert p_bad.status_code == 303
+        assert p_bad.headers["location"] == "/partner-dashboard"
+
+        # Head Admin (studio) can open both manuals, gets 404 on unknown key
+        assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
+        assert c.get("/manuals/tool1").status_code == 200
+        assert c.get("/manuals/tool2").status_code == 200
+        assert c.get("/manuals/other").status_code == 404
+
+        # Close site: studio still gets 200, partner login & existing partner cookie both get 404
+        assert c.post("/api/admin/site", json={"closed": True}).status_code == 200
+        assert c.get("/manuals/tool1").status_code == 200
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 404
+        from app.security import SESSION_COOKIE, make_session
+        c.cookies.clear()
+        c.cookies.set(SESSION_COOKIE, make_session(settings, "partner"))
+        assert c.get("/manuals/tool1").status_code == 404
+
+        # Reopen site and verify missing manual file yields 404 cleanly
+        c.cookies.clear()
+        assert c.post("/login", data={"username": "studio", "password": "studio-secret"}, follow_redirects=False).status_code == 303
+        assert c.post("/api/admin/site", json={"closed": False}).status_code == 200
+        (manuals_dir / "image_to_hd_panel_manual_bn.html").unlink()
+        assert c.get("/manuals/tool1").status_code == 404
+
+
