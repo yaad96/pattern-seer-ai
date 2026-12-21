@@ -162,6 +162,25 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
       sub ? h('div', { class: 'dash-tile-sub' }, sub) : null);
   }
 
+  function startGuideCard() {
+    const step = (n, title, detail) => h('li', { class: 'start-step' },
+      h('span', { class: 'start-step-num', 'data-no-translate': '' }, n),
+      h('div', { class: 'start-step-body' },
+        h('strong', { class: 'start-step-title' }, title),
+        h('span', { class: 'start-step-desc' }, detail)));
+
+    return h('section', { class: 'card start-guide-card' },
+      h('div', { class: 'card-header start-guide-head' },
+        h('h3', { class: 'card-title' }, 'How to get started'),
+        h('span', { class: 'badge badge-accent' }, '4 quick steps')),
+      h('div', { class: 'card-body' },
+        h('ol', { class: 'start-steps' },
+          step('১', 'Download & unzip', 'Click “Download plug-in” below to download and unzip the ZIP file.'),
+          step('২', 'Install the plug-in', 'Close Adobe Illustrator, then double-click Install on Windows.bat (Windows) or Install on Mac.command (Mac).'),
+          step('৩', 'Sign in inside Illustrator', 'Reopen Adobe Illustrator, go to Window > Extensions > Design Solutions, sign in with your username & password, and confirm registering this computer the first time.'),
+          step('৪', 'Language & auto-updates', 'Switch between English / Bangla at the top anytime. When a new version arrives, an update bar appears at the top.'))));
+  }
+
   function pluginCard() {
     if (!pluginInfo || !pluginInfo.available) return null;
     const bytes = typeof pluginInfo.zip_bytes === 'number' && pluginInfo.zip_bytes > 0 ? pluginInfo.zip_bytes : 0;
@@ -232,7 +251,7 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
 
   function render() {
     if (!data.enabled) {
-      replace(body, pluginCard(), manualsCard(), callout('info', 'Tokens are not in use.'));
+      replace(body, startGuideCard(), pluginCard(), manualsCard(), callout('info', 'Tokens are not in use.'));
       return;
     }
     replace(body,
@@ -242,6 +261,7 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
         tile('Tokens used', fmtInt(data.used), h('span', null, 'In all')),
         tile('Tokens added', fmtInt(data.added), h('span', null, 'In all')),
         tile('Paid', taka(data.taka), h('span', null, 'In all'))),
+      startGuideCard(),
       pluginCard(),
       manualsCard(),
       (data.bkash || []).length ? h('section', { class: 'card' },
