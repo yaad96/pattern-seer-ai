@@ -20,6 +20,7 @@ from app.devices import DEVICE_ID_RE, DeviceBook
 from app.site_switch import CLOSED_DETAIL, CLOSED_STATUS, SiteSwitch
 from app.sync import PATH as SYNC_PATH
 from app.sync import token_ok
+from app.trials import TrialBook
 
 SESSION_COOKIE = "jhs_session"
 DEVICE_HEADER = b"x-ps-device"
@@ -231,6 +232,25 @@ def client_requires_device(method: str, path: str) -> bool:
     return _allows(DEVICE_LOCKED_CLIENT_ROUTES, method, path)
 
 
+# Active NNT (Tool 2) routes gated by a prospective client's trial window. History reads (/api/naam/history) and
+# past print-file downloads (/api/naam/orders/{id}/files/{name}) stay accessible, and PatternSeer (/api/recreate)
+# stays usable until leftover PS tokens run out.
+TRIAL_LOCKED_NNT_ROUTES = (
+    ("GET", re.compile(r"/api/naam/config")),
+    ("GET", re.compile(r"/api/naam/jobs")),
+    ("GET", re.compile(r"/api/naam/orders")),
+    ("GET", re.compile(r"/api/naam/orders/[^/]+")),
+    ("GET", re.compile(r"/api/naam/uploads/.+")),
+    ("POST", re.compile(r"/api/naam/.+")),
+    ("DELETE", re.compile(r"/api/naam/.+")),
+)
+
+
+def client_requires_nnt_trial(method: str, path: str) -> bool:
+    """Whether a client:<slug> call to `method` `path` requires an active (non-expired) NNT trial."""
+    return _allows(TRIAL_LOCKED_NNT_ROUTES, method, path)
+
+
 def demo_allows(method: str, path: str) -> bool:
     return _allows(DEMO_ROUTES, method, path)
 
@@ -251,6 +271,7 @@ PARTNER_ROUTES = (
     ("POST", re.compile(r"/api/pay/requests/[a-z0-9]+/(approve|reject)")),
     ("POST", re.compile(r"/api/clients(/preview)?")),  # the Customer EntryPoint Builder (app/customers.py)
     ("POST", re.compile(r"/api/clients/[a-z0-9]+")),  # … and a client's name, phone and password changed afterwards
+    ("POST", re.compile(r"/api/clients/[a-z0-9]+/trial/(extend|convert)")),  # Prospective Clients: extend or convert
     # its History tab (2026-11-24): the clients' jobs with their files, downloads and exports; the routes keep it to
     # jobs made with a client login and send it no API cost, prompt or call log. No deleting, no generating again.
     ("GET", re.compile(r"/api/config")),
@@ -303,7 +324,8 @@ class SecurityMiddleware:
 
     def __init__(self, app: ASGIApp, settings: Settings, site: SiteSwitch | None = None,
                  logins: tuple[ClientLogin, ...] | dict[str, ClientLogin] = (),
-                 devices: DeviceBook | None = None) -> None:
+                 devices: DeviceBook | None = None,
+                 trials: TrialBook | None = None) -> None:
         self.app = app
         self.settings = settings
         self.site = site  # the dashboard's open/closed switch (None: always open)
@@ -311,6 +333,7 @@ class SecurityMiddleware:
         # read at every request, so a customer made on a dashboard (app/customers.py) can sign in at once.
         self._logins = logins
         self.devices = devices
+        self.trials = trials
         self._routes: dict[str, tuple] = {}
 
     @property
@@ -395,6 +418,18 @@ class SecurityMiddleware:
                             f"/client_{client}",
                             "device_required",
                         )
+                if (
+                    blocked is None
+                    and self.trials is not None
+                    and client_requires_nnt_trial(method, path)
+                    and not self.trials.nnt_allowed(client)
+                ):
+                    blocked = (
+                        403,
+                        "Your trial period for Panel → Full Team Print has ended. Contact support to activate the full plan.",
+                        f"/client_{client}",
+                        "trial_expired",
+                    )
         if blocked:
             code, detail, target, err_code = blocked
             if path.startswith(API_PREFIXES):

@@ -60,6 +60,14 @@ from app.security import (
 from app.site_switch import CLOSED_DETAIL, CLOSED_STATUS, SiteSwitch
 from app.storage import SESSION_ID_RE, JobStore, is_valid_job_id, lock_outputs, utcnow_iso
 from app.tokens import MAX_PRICE, NotEnoughTokens, TokenBook, item_of, load_prices, panel_items
+from app.trials import (
+    DEFAULT_TRIAL_DAYS,
+    MAX_START_TOKENS,
+    MAX_TRIAL_DAYS,
+    PROSPECTIVE_MAX_DEVICES,
+    TrialBook,
+    TrialError,
+)
 
 __version__ = "1.0.0"
 STATIC_DIR = BASE_DIR / "static"
@@ -170,6 +178,11 @@ class DeviceLimitRequest(BaseModel):
 class DeviceSettingsRequest(BaseModel):
     """Head admin update of the global default computer limit per client (Policy 2)."""
     default_max_devices: StrictInt = Field(ge=MIN_MAX_DEVICES, le=MAX_MAX_DEVICES)
+
+
+class TrialExtendRequest(BaseModel):
+    """Extend a prospective client's NNT trial window by `days` (head admin and partner)."""
+    days: StrictInt = Field(ge=1, le=MAX_TRIAL_DAYS)
 
 
 class CustomerEdit(BaseModel):
@@ -418,6 +431,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         pays.reload()
         pricing_model.reload()
         feature_names.reload()
+        trial_book.reload()
         repaired = pays.repair(book.by_request)  # approved just as the last server stopped: the tokens are in the ledger
         if repaired:
             log.warning("payments: %d payment(s) whose tokens were already added are now marked approved", repaired)
@@ -519,9 +533,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.clients = clients
     device_book = DeviceBook(settings.output_dir)
     app.state.devices = device_book
+    trial_book = TrialBook(settings.output_dir)
+    app.state.trials = trial_book
     plugin_fail_limiter = RateLimiter(30)
     manager.client_name = lambda slug: clients[slug].name if slug in clients else slug  # for the sheet log's rows
-    app.add_middleware(SecurityMiddleware, settings=settings, site=site, logins=logins, devices=device_book)  # the dict itself: it grows
+    app.add_middleware(
+        SecurityMiddleware, settings=settings, site=site, logins=logins, devices=device_book, trials=trial_book
+    )  # the dict itself: it grows
 
     def login_brand(target: str) -> ClientBrand | None:
         """The client page a sign-in or sign-out leads to, when it has its own login and the site is open: its sign-in
@@ -684,9 +702,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return {"status": "ok", "version": __version__}
 
     @app.get("/api/config")
-    async def config() -> dict:
+    async def config(request: Request) -> JSONResponse:
         default_writer = registry.get_brief_writer("auto")
-        return {
+        own = client_login(request)
+        return JSONResponse({
             "app": {"name": "Jersey HD Studio", "version": __version__},
             "providers": [
                 {
@@ -716,12 +735,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "naam_nambar_clients": features["naam_nambar"] and settings.naam_nambar_clients,  # ...the client pages too
             "site_closed": site.closed,  # the studio pages show a reminder banner while the site is closed
             "feature_names": feature_names.public(),  # live-editable names for the two core tools
+            "nnt_trial": trial_book.view(own) if own else None,  # prospective client's NNT trial status
             "catalog": catalog.as_dict(),
             "defaults": {
                 "recreate": RecreateOptions().model_dump(mode="json"),
                 "design": DesignOptions().model_dump(mode="json"),
             },
-        }
+        }, headers={"Cache-Control": "no-store"})
 
     _plugin_ver_re = re.compile(r"^[0-9]+\.[0-9]+\.[0-9]+(?:\.[A-Za-z0-9_-]+)?$")
     _plugin_zip_re = re.compile(r"^[A-Za-z0-9._-]+\.zip$")
@@ -958,6 +978,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                          "used": used.get(slug, 0), "added": added.get(slug, 0), "taka": paid.get(slug, 0),
                          "jobs": len({job.id for job in mine} | charged_jobs.get(slug, set())),  # made or charged then
                          "devices": device_book.summary(slug),
+                         "prospective": trial_book.is_prospective(slug),
+                         "trial": trial_book.view(slug),
                          "last_job_at": mine[0].created_at if mine else None})
         rows.sort(key=lambda r: (-r["used"], r["name"].lower()))
         return {"enabled": book.enabled, **board_flags(request), "days": days,
@@ -1057,8 +1079,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             "prices": book.prices.as_dict() if book.enabled else None,
             "entry": entry_point(slug),  # its page, phone and login
             "devices": device_book.view(slug),  # Policy 2 registered computers and seat limit
+            "trial": trial_book.view(slug),  # Prospective client trial status (if applicable)
             "payments": [pay_view(pay) for pay in pays.of_client(slug)],  # its bKash payments, all time
             "client": {"slug": slug, "name": names[slug], "has_page": slug in clients, "balance": book.balance(slug),
+                       "prospective": trial_book.is_prospective(slug),
                        "available": book.available(slug),  # less what running jobs hold: the most a take-back can take
                        "used": sum(-e["tokens"] for e in in_period if e.get("type") == "charge"),
                        "added": sum(e["tokens"] for e in in_period if e.get("type") != "charge"),
@@ -1112,16 +1136,43 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         return out
 
     @app.post("/api/clients", status_code=201)
-    async def customer_create(request: Request, name: str = Form(""), phone: str = Form(""), slug: str = Form(""),
-                              colors: str = Form(""), logo: UploadFile = File(...)) -> JSONResponse:
-        """Make a customer's entry point (head admin and partner): the page /client_<slug> with the logo as uploaded,
-        the colours and the name, its own login (the link name as the username, a generated password) and the welcome
-        tokens. It works at once. The answer is the only time the partner sees the password."""
+    async def customer_create(
+        request: Request,
+        name: str = Form(""),
+        phone: str = Form(""),
+        slug: str = Form(""),
+        colors: str = Form(""),
+        prospective: str = Form(""),
+        start_tokens: str = Form(""),
+        nnt_days: str = Form(""),
+        logo: UploadFile = File(...),
+    ) -> JSONResponse:
+        """Make a customer's entry point (head admin and partner): regular paid client, or (with `prospective=1`) a
+        prospective trial client with custom starting PS tokens, fixed NNT trial days (starts on first plug-in
+        sign-in), and 1 locked computer by default."""
         studio_or_partner(request)
         try:
             name, phone = customers.clean_name(name), customers.clean_phone(phone)
         except customers.CustomerError as exc:
             raise HTTPException(422, str(exc)) from exc
+        is_prospective = prospective.strip().lower() in ("1", "true", "yes")
+        trial_days = DEFAULT_TRIAL_DAYS
+        alloc_tokens = settings.welcome_tokens
+        if is_prospective:
+            raw_days = nnt_days.strip()
+            if raw_days:
+                if not raw_days.isdigit():
+                    raise HTTPException(422, f"Trial days must be a whole number from 0 to {MAX_TRIAL_DAYS}.")
+                trial_days = int(raw_days)
+                if trial_days > MAX_TRIAL_DAYS:
+                    raise HTTPException(422, f"Trial days must be a whole number from 0 to {MAX_TRIAL_DAYS}.")
+            raw_tokens = start_tokens.strip()
+            if raw_tokens:
+                if not raw_tokens.isdigit():
+                    raise HTTPException(422, f"Starting tokens must be a whole number from 0 to {MAX_START_TOKENS}.")
+                alloc_tokens = int(raw_tokens)
+                if alloc_tokens > MAX_START_TOKENS:
+                    raise HTTPException(422, f"Starting tokens must be a whole number from 0 to {MAX_START_TOKENS}.")
         made = await uploaded_logo(logo, colors)
         by = who(request)
         async with customer_lock:
@@ -1141,19 +1192,55 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 raise HTTPException(500, "The entry point could not be made. Nothing was kept; please try again.") from exc
             clients[slug] = brand
             logins[slug] = brand.login
-            log.info("customers: %s made /client_%s (own login)", by, slug)
+            if is_prospective:
+                trial_book.create(slug, nnt_days=trial_days, by=by)
+                device_book.set_limit(slug, PROSPECTIVE_MAX_DEVICES)
+            log.info("customers: %s made /client_%s (%s)", by, slug, "prospective trial" if is_prospective else "own login")
             sheet.enqueue(sheets.customer_row(brand, by))
             tokens = 0
-            if book.enabled and settings.welcome_tokens > 0:
-                entry = book.add(slug, settings.welcome_tokens, "Welcome tokens for a new customer", by,
-                                 request_id=f"welcome-{slug}")
+            if book.enabled and alloc_tokens > 0:
+                note = "Trial tokens for a prospective client" if is_prospective else "Welcome tokens for a new customer"
+                entry = book.add(slug, alloc_tokens, note, by, request_id=f"welcome-{slug}")
                 sheet.enqueue(sheets.topup_row(entry, name))
                 tokens = entry["tokens"]
         return JSONResponse({
             "client": {"slug": slug, "name": name, "phone": phone, "path": brand.path,
                        "username": brand.login.username, "password": brand.login.password},
             "tokens": tokens, "balance": book.balance(slug) if book.enabled else 0,
+            "prospective": is_prospective, "trial": trial_book.view(slug),
+            "max_devices": device_book.view(slug)["max_devices"],
         }, status_code=201, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/clients/{slug}/trial/extend")
+    async def customer_trial_extend(request: Request, slug: str, body: TrialExtendRequest) -> JSONResponse:
+        """Extend a prospective client's NNT trial window by `body.days` (head admin and partner)."""
+        studio_or_partner(request)
+        if slug not in client_names():
+            raise HTTPException(404, "No such client.")
+        try:
+            view = trial_book.extend(slug, body.days, by=who(request))
+        except TrialError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        return JSONResponse({"ok": True, "slug": slug, "trial": view}, headers={"Cache-Control": "no-store"})
+
+    @app.post("/api/clients/{slug}/trial/convert")
+    async def customer_trial_convert(request: Request, slug: str) -> JSONResponse:
+        """Convert a prospective client into a regular Paid Client: unlocks unlimited NNT and upgrades a 1-PC
+        prospective device cap back to the global default (head admin and partner)."""
+        studio_or_partner(request)
+        if slug not in client_names():
+            raise HTTPException(404, "No such client.")
+        try:
+            view = trial_book.convert(slug, by=who(request))
+        except TrialError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        dev = device_book.view(slug)
+        if dev.get("custom_limit") and dev.get("max_devices") == PROSPECTIVE_MAX_DEVICES:
+            dev = device_book.set_limit(slug, None)
+        return JSONResponse(
+            {"ok": True, "slug": slug, "trial": view, "devices": dev},
+            headers={"Cache-Control": "no-store"},
+        )
 
     @app.post("/api/clients/{slug}")
     async def customer_edit(request: Request, slug: str, body: CustomerEdit) -> JSONResponse:
@@ -2005,6 +2092,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 status_code=403,
                 headers=no_store,
             )
+        trial_view = trial_book.start_if_pending(client) or trial_book.view(client)
         client_brand = clients.get(client)
         response = JSONResponse(
             {
@@ -2014,6 +2102,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                 "page": f"client:{client}",
                 "client": client,
                 "brand": plugin_brand(client_brand) if client_brand is not None else None,
+                "trial": trial_view,
                 "device": {
                     "slot": auth["slot"],
                     "max_devices": auth["max_devices"],

@@ -171,7 +171,7 @@ export function startBoard(options) {
   if (!RANGES.some(([v]) => v === prefs.range)) prefs.range = '0';
   if (!RANGES.some(([v]) => v === prefs.jobsRange)) prefs.jobsRange = '7';
   const savePrefs = () => storage.set(prefsKey, prefs);
-  const TABS = [['todo', 'To do'], ['clients', 'Clients'], ['payments', 'Payments'], ['jobs', 'Jobs'],
+  const TABS = [['todo', 'To do'], ['clients', 'Clients'], ['prospective', 'Prospective Clients'], ['payments', 'Payments'], ['jobs', 'Jobs'],
     ...extraTabs.map((t) => [t.id, t.label])];
 
   let overview = null; // GET /api/tokens/clients
@@ -181,6 +181,7 @@ export function startBoard(options) {
   let topups = null; // GET /api/tokens/topups
   let costs = null; // the Supreme dashboard: Map slug -> {cost, tokens} for the Clients tab's period
   let query = '';
+  let prospectiveQuery = '';
   let seq = 0;
   const checking = new Map(); // a waiting payment's id -> 'confirm' | 'reject' (the row's open step)
   const openChats = new Set(); // the Design chats opened in a jobs table (kept across reloads)
@@ -213,10 +214,17 @@ export function startBoard(options) {
   const waitingList = () => (pays ? pays.payments.filter((p) => p.status === 'waiting') : []);
 
   function renderTabs() {
-    const { tab } = place();
+    const { tab, slug } = place();
+    let activeTab = tab;
+    if (tab === 'clients' && slug) {
+      const hit = (detail && detail.client && detail.client.slug === slug)
+        ? detail.client
+        : (overview && overview.clients.find((c) => c.slug === slug));
+      if (hit && hit.prospective) activeTab = 'prospective';
+    }
     const count = waitingList().length;
     replace(tabBar, TABS.map(([id, label]) => h('a', {
-      class: 'board-tab', role: 'tab', href: `#${id}`, 'aria-selected': String(id === tab),
+      class: 'board-tab', role: 'tab', href: `#${id}`, 'aria-selected': String(id === activeTab),
     }, label, id === 'todo' && count ? h('span', { class: 'badge badge-warning board-count' }, fmtInt(count)) : null)));
   }
 
@@ -245,7 +253,7 @@ export function startBoard(options) {
           one = { missing: slug };
         }
       }
-      if (tab === 'clients' && clientCosts) nextCosts = await clientCosts(Number(prefs.range));
+      if ((tab === 'clients' || tab === 'prospective') && clientCosts) nextCosts = await clientCosts(Number(prefs.range));
       if (tab === 'jobs' && !jobsTab) nextJobs = await api.tokenJobs(prefs.jobsRange, prefs.jobsClient);
       if (tab === 'payments') nextTopups = await api.tokenTopups(0);
       if (mine !== seq) return;
@@ -318,6 +326,7 @@ export function startBoard(options) {
     if (showExtra()) return;
     if (tab === 'todo') renderTodo();
     else if (tab === 'clients') (slug && detail ? renderDetail : renderOverview)();
+    else if (tab === 'prospective') renderProspective();
     else if (tab === 'payments') renderPayments();
     else renderJobs();
   }
@@ -430,7 +439,7 @@ export function startBoard(options) {
     const p = overview.prices;
     if (!p) return null;
     const full = typeof p.job_3_panels === 'number' ? p.job_3_panels : (p.front || 0) + (p.back_picture || 0) + (p.sleeve || 0);
-    const low = overview.clients.filter((c) => c.has_page && c.balance < full);
+    const low = overview.clients.filter((c) => c.has_page && !c.prospective && c.balance < full);
     return card('Clients running low', low.length
       ? h('div', { class: 'dash-scroll' }, h('table', { class: 'dash-table' }, h('tbody', null, low.map((c) => h('tr', null,
         h('td', { 'data-label': 'Client' }, h('a', { href: clientHash(c.slug) }, c.name)),
@@ -445,7 +454,8 @@ export function startBoard(options) {
   function addCard(c) {
     const canTakeBack = Boolean(overview.can_take_back);
     const pick = c ? null : h('select', { class: 'select', id: 'add-client' },
-      h('option', { value: '' }, 'Choose a client'), overview.clients.map((x) => h('option', { value: x.slug }, x.name)));
+      h('option', { value: '' }, 'Choose a client'),
+      overview.clients.map((x) => h('option', { value: x.slug }, x.prospective ? `${x.name} (Prospective)` : x.name)));
     const tokensIn = inputEl({ type: 'number', name: 'tokens', step: '1', min: canTakeBack ? null : '1', inputmode: 'numeric', placeholder: '1000' });
     const takaIn = inputEl({ type: 'number', name: 'taka', step: '1', min: '0', inputmode: 'numeric', placeholder: '5000' });
     const noteIn = inputEl({ name: 'note', maxlength: '300', placeholder: 'e.g. how they paid, and its reference' });
@@ -558,22 +568,36 @@ export function startBoard(options) {
         + 'Every change is kept with its note, the time and who made it.')]);
   }
 
-  /* ---------- Clients ---------- */
-  function clientFilters(slug) {
+  /* ---------- Clients & Prospective Clients ---------- */
+  function clientFilters(slug, { prospective = false } = {}) {
     const range = segmented({
       legend: 'Period', value: prefs.range, options: RANGES.map(([value, label]) => ({ value, label })),
       onChange: (v) => { prefs.range = v; savePrefs(); load(); },
     });
-    const names = overview.clients.map((c) => [c.slug, c.name]);
+    const source = slug ? overview.clients : overview.clients.filter((c) => Boolean(c.prospective) === prospective);
+    const names = source.map((c) => [c.slug, c.prospective && slug ? `${c.name} (Prospective)` : c.name]);
     if (slug && !names.some(([s]) => s === slug)) names.push([slug, slug]);
-    const picker = h('select', { class: 'select', 'aria-label': 'Client' }, h('option', { value: '' }, 'All clients'),
+    const picker = h('select', { class: 'select', 'aria-label': 'Client' },
+      h('option', { value: '' }, prospective ? 'All prospective clients' : 'All clients'),
       names.map(([value, name]) => h('option', { value }, name)));
     picker.value = slug;
-    picker.addEventListener('change', () => { window.location.hash = clientHash(picker.value); });
-    const search = inputEl({ type: 'search', placeholder: 'Search clients', 'aria-label': 'Search clients', value: query });
+    picker.addEventListener('change', () => {
+      window.location.hash = picker.value ? clientHash(picker.value) : (prospective ? '#prospective' : '#clients');
+    });
+    const search = inputEl({
+      type: 'search',
+      placeholder: prospective ? 'Search prospective clients' : 'Search clients',
+      'aria-label': prospective ? 'Search prospective clients' : 'Search clients',
+      value: prospective ? prospectiveQuery : query,
+    });
     search.addEventListener('input', () => {
-      query = search.value.trim().toLowerCase();
-      replace(listBox, clientsList());
+      if (prospective) {
+        prospectiveQuery = search.value.trim().toLowerCase();
+        replace(prospectiveListBox, prospectiveList());
+      } else {
+        query = search.value.trim().toLowerCase();
+        replace(listBox, clientsList());
+      }
     });
     return h('div', { class: 'dash-filters' }, range.el,
       h('label', { class: 'dash-type' }, h('span', { class: 'field-label' }, 'Client'), picker),
@@ -581,10 +605,117 @@ export function startBoard(options) {
   }
 
   const listBox = h('div', { class: 'dash-scroll' });
+  const prospectiveListBox = h('div', { class: 'dash-scroll' });
   const money = (v) => `$${v >= 1 ? v.toFixed(2) : v.toFixed(3)}`;
 
+  function trialStatusCell(t) {
+    if (!t || !t.prospective) return h('span', { class: 'badge badge-success' }, 'Unlimited');
+    if (t.state === 'pending') {
+      return [
+        h('span', { class: 'badge badge-accent' }, `Not started · ${fmtInt(t.nnt_days)}d ready`),
+        h('div', { class: 'dash-sub' }, 'Starts on first plug-in sign-in'),
+      ];
+    }
+    if (t.state === 'active') {
+      const rem = (typeof t.hours_left === 'number' && t.hours_left < 24)
+        ? `${fmtInt(t.hours_left)}h left`
+        : `${fmtInt(t.days_left || 1)}d left`;
+      return [
+        h('span', { class: 'badge badge-success' }, `Active · ${rem}`),
+        t.expires_at ? h('div', { class: 'dash-sub' }, `Ends ${fmtDateTime(t.expires_at)}`) : null,
+      ];
+    }
+    return [
+      h('span', { class: 'badge badge-danger' }, t.nnt_days === 0 ? 'No NNT trial' : 'Expired'),
+      t.expires_at ? h('div', { class: 'dash-sub' }, `Ended ${fmtDateTime(t.expires_at)}`) : null,
+    ];
+  }
+
+  function openExtendTrial(c, t) {
+    const daysIn = inputEl({ type: 'number', min: '1', max: '365', step: '1', inputmode: 'numeric', value: '5' });
+    const quick = [3, 5, 7, 14].map((d) => h('button', {
+      type: 'button',
+      class: 'btn btn-sm',
+      onClick: () => { daysIn.value = String(d); },
+    }, `+${d} days`));
+    const saveBtn = h('button', { type: 'button', class: 'btn btn-primary' }, 'Extend trial');
+    const cancelBtn = h('button', { type: 'button', class: 'btn' }, 'Cancel');
+    const isExpired = t && t.state === 'expired';
+    const isPending = t && t.state === 'pending';
+    const hint = isPending
+      ? 'This client has not signed into the plug-in yet — extra days will be added to their starting trial.'
+      : isExpired
+        ? 'Their trial has ended — extending will start a fresh NNT window from right now.'
+        : 'Extra days will be added onto their current trial end date.';
+    const dlg = modal({
+      title: `Extend NNT trial for ${c.name}`,
+      className: 'modal-sm',
+      body: h('div', { class: 'builder' },
+        field('Add days (1 to 365)', daysIn, hint),
+        h('div', { style: { display: 'flex', gap: '6px', 'flex-wrap': 'wrap' } }, quick)),
+      footer: [cancelBtn, saveBtn],
+    });
+    cancelBtn.addEventListener('click', () => closeDialog(dlg));
+    saveBtn.addEventListener('click', async () => {
+      const days = Number(daysIn.value.trim());
+      if (!daysIn.value.trim() || !Number.isInteger(days) || days < 1 || days > 365) {
+        toast('Enter a whole number from 1 to 365.', { kind: 'warning' });
+        daysIn.focus();
+        return;
+      }
+      setBusy(saveBtn, true, 'Saving…');
+      try {
+        await api.extendClientTrial(c.slug, days);
+        closeDialog(dlg);
+        toast(`Extended ${c.name}’s NNT trial by +${fmtInt(days)} day${days === 1 ? '' : 's'}.`, { kind: 'success' });
+        await load();
+      } catch (err) {
+        toast(err.message, { kind: 'error' });
+        if (saveBtn.isConnected) setBusy(saveBtn, false);
+      }
+    });
+    daysIn.focus();
+    daysIn.select();
+  }
+
+  async function convertProspect(c, btn, extraDisable) {
+    const ok = await confirmDialog({
+      title: `Convert ${c.name} to a Paid Client?`,
+      message: 'Unlimited Panel → Full Team Print access will unlock immediately, their computer limit will upgrade from 1 to the standard 2 computers, and their login, logo, history, and leftover tokens will stay intact.',
+      confirmLabel: 'Convert to Paid Client',
+    });
+    if (!ok) return;
+    if (btn) setBusy(btn, true, 'Converting…');
+    if (extraDisable) extraDisable.disabled = true;
+    try {
+      await api.convertClientTrial(c.slug);
+      toast(`${c.name} is now a Paid Client with unlimited NNT access.`, { kind: 'success' });
+      await load();
+    } catch (err) {
+      toast(err.message, { kind: 'error' });
+      if (btn && btn.isConnected) setBusy(btn, false);
+      if (extraDisable && extraDisable.isConnected) extraDisable.disabled = false;
+    }
+  }
+
+  function trialCard(c, t) {
+    if (!t || !t.prospective) return null;
+    const extBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => openExtendTrial(c, t) }, icon('plus'), 'Extend trial');
+    const convBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, icon('check'), 'Convert to Paid Client');
+    convBtn.addEventListener('click', () => convertProspect(c, convBtn, extBtn));
+    return card('Prospective trial access', h('dl', { class: 'spec-list entry-list' },
+      h('dt', null, 'NNT trial status'), h('dd', null, trialStatusCell(t)),
+      h('dt', null, 'Allocated trial'), h('dd', null, `${fmtInt(t.nnt_days)} day${t.nnt_days === 1 ? '' : 's'} (countdown starts on first Illustrator sign-in)`),
+      t.started_at ? [h('dt', null, 'Started'), h('dd', null, fmtDateTime(t.started_at))] : null,
+      t.expires_at ? [h('dt', null, t.state === 'expired' ? 'Ended' : 'Ends'), h('dd', null, fmtDateTime(t.expires_at))] : null),
+    {
+      note: 'When the NNT trial ends, only Panel → Full Team Print locks; leftover panel tokens and History stay usable.',
+      actions: h('div', { class: 'device-actions' }, extBtn, convBtn),
+    });
+  }
+
   function clientsList() {
-    const all = overview.clients;
+    const all = overview.clients.filter((c) => !c.prospective);
     const list = query ? all.filter((c) => c.name.toLowerCase().includes(query) || c.slug.includes(query)) : all;
     if (!all.length) {
       return h('div', { class: 'empty' },
@@ -622,10 +753,51 @@ export function startBoard(options) {
       }))));
   }
 
+  function prospectiveList() {
+    const all = overview.clients.filter((c) => c.prospective);
+    const list = prospectiveQuery
+      ? all.filter((c) => c.name.toLowerCase().includes(prospectiveQuery) || c.slug.includes(prospectiveQuery))
+      : all;
+    if (!all.length) {
+      return h('div', { class: 'empty' },
+        h('div', { class: 'empty-icon' }, icon('chart')),
+        h('p', { class: 'empty-title' }, 'No prospective clients yet'),
+        h('p', { class: 'empty-text' }, 'Create a trial client with allocated panel tokens and fixed NNT trial days. Convert them to a Paid Client anytime in one click.'));
+    }
+    if (!list.length) return h('p', { class: 'hint' }, 'No prospective client matches the search.');
+    const heads = ['Client', 'Phone', 'Tokens left', 'Used', 'NNT trial', 'Devices',
+      ...(costs ? ['Real cost'] : []), 'Last job', 'Actions'];
+    const words = new Set(['Client', 'Phone', 'NNT trial', 'Last job', 'Actions']);
+    return labelTable(h('table', { class: 'dash-table' },
+      h('thead', null, h('tr', null, heads.map((t) => h('th', {
+        class: [words.has(t) ? null : 'num', t.startsWith('Real cost') ? 'only-you' : null],
+      }, t)))),
+      h('tbody', null, list.map((c) => {
+        const k = costs ? costs.get(c.slug) || { cost: 0, tokens: 0 } : null;
+        const dev = c.devices || { count: 0, max_devices: 1 };
+        const full = dev.count >= dev.max_devices;
+        const extBtn = h('button', { type: 'button', class: 'btn btn-sm', onClick: () => openExtendTrial(c, c.trial) }, 'Extend');
+        const convBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, 'Convert');
+        convBtn.addEventListener('click', () => convertProspect(c, convBtn, extBtn));
+        return h('tr', null,
+          h('td', null, h('a', { href: clientHash(c.slug) }, c.name)),
+          h('td', { class: 'nowrap' }, c.phone ? h('a', { href: `tel:${c.phone.replace(/[^0-9+]/g, '')}` }, c.phone) : '–'),
+          h('td', { class: 'num' }, h('strong', null, plain(c.balance))),
+          h('td', { class: 'num' }, fmtInt(c.used)),
+          h('td', { class: 'nowrap' }, trialStatusCell(c.trial)),
+          h('td', { class: 'num nowrap' }, full
+            ? h('span', { class: 'badge badge-accent' }, `${fmtInt(dev.count)}/${fmtInt(dev.max_devices)}`)
+            : `${fmtInt(dev.count)}/${fmtInt(dev.max_devices)}`),
+          k ? h('td', { class: 'num' }, money(k.cost)) : null,
+          h('td', { class: 'nowrap' }, c.last_job_at ? fmtDateTime(c.last_job_at) : '–'),
+          h('td', { class: 'nowrap pay-actions' }, extBtn, convBtn));
+      }))));
+  }
+
   function renderOverview() {
-    const all = overview.clients;
+    const all = overview.clients.filter((c) => !c.prospective);
     const total = (key) => all.reduce((acc, c) => acc + (c[key] || 0), 0);
-    const realCost = costs ? [...costs.values()].reduce((acc, k) => acc + k.cost, 0) : null;
+    const realCost = costs ? all.reduce((acc, c) => acc + ((costs.get(c.slug) || {}).cost || 0), 0) : null;
     replace(listBox, clientsList());
     replace(panel, offNote(), clientFilters(''),
       h('div', { class: 'dash-tiles' },
@@ -639,12 +811,36 @@ export function startBoard(options) {
       card('Clients', [listBox, h('p', { class: 'hint' }, costs
         ? 'Press a client’s name for their own page. The real-cost columns exist only here, not on the Partner dashboard.'
         : 'Press a client’s name for their own page: their jobs, payments and tokens.')],
-      { actions: h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => openBuilder() }, icon('plus'), 'Add a customer') }),
+      { actions: h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => openBuilder({ prospective: false }) }, icon('plus'), 'Add a customer') }),
       pricesCard(overview.prices));
   }
 
+  function renderProspective() {
+    const all = overview.clients.filter((c) => c.prospective);
+    const total = (key) => all.reduce((acc, c) => acc + (c[key] || 0), 0);
+    const activeCount = all.filter((c) => c.trial && (c.trial.state === 'active' || c.trial.state === 'pending')).length;
+    const expiredCount = all.filter((c) => c.trial && c.trial.state === 'expired').length;
+    const realCost = costs ? all.reduce((acc, c) => acc + ((costs.get(c.slug) || {}).cost || 0), 0) : null;
+    replace(prospectiveListBox, prospectiveList());
+    replace(panel, offNote(), clientFilters('', { prospective: true }),
+      h('div', { class: 'dash-tiles' },
+        tile('Prospective clients', fmtInt(all.length)),
+        tile('Active / ready trials', fmtInt(activeCount), h('span', null, 'Countdown starts on 1st sign-in')),
+        tile('Expired trials', fmtInt(expiredCount), h('span', null, 'NNT locked · PS tokens usable')),
+        tile('Tokens left', plain(total('balance')), h('span', null, 'Balance now')),
+        realCost === null ? tile('Jobs', fmtInt(total('jobs')), h('span', null, periodText()))
+          : tile('Real cost · only you', money(realCost), h('span', null, 'Trial OpenAI & Claude spend'), 'only-you')),
+      card('Prospective Clients', [prospectiveListBox, h('p', { class: 'hint' },
+        'Trial clients start locked to 1 computer. Click a client’s name for their login, computers, and jobs, or click Convert once they subscribe.')],
+      { actions: h('button', { type: 'button', class: 'btn btn-sm btn-primary', onClick: () => openBuilder({ prospective: true }) }, icon('plus'), 'Add prospective client') }));
+  }
+
   function renderDetail() {
-    const back = h('a', { class: 'btn btn-sm btn-ghost', href: '#clients' }, icon('arrow-left'), 'All clients');
+    const isProspect = Boolean(detail && detail.client && detail.client.prospective);
+    const back = h('a', {
+      class: 'btn btn-sm btn-ghost',
+      href: isProspect ? '#prospective' : '#clients',
+    }, icon('arrow-left'), isProspect ? 'Prospective clients' : 'All clients');
     if (detail.missing) {
       replace(panel, clientFilters(detail.missing), h('div', { class: 'cb-head' }, back), callout('error', 'No such client.'));
       return;
@@ -655,8 +851,9 @@ export function startBoard(options) {
     const jobsBody = detail.jobs.length ? jobsTable(detail.jobs, { openChats, ids: true, onOpen: openJob }) : h('div', { class: 'empty' },
       h('p', { class: 'empty-title' }, 'No jobs in this period'),
       h('p', { class: 'empty-text' }, 'This client’s jobs appear here with the tokens each one used.'));
-    replace(panel, offNote(), clientFilters(c.slug),
+    replace(panel, offNote(), clientFilters(c.slug, { prospective: isProspect }),
       h('div', { class: 'cb-head' }, back, h('h3', { class: 'cb-name' }, c.name),
+        c.prospective ? h('span', { class: 'badge badge-accent' }, 'Prospective client') : null,
         c.has_page ? null : h('span', { class: 'badge' }, 'No page now')),
       h('div', { class: 'dash-tiles' },
         tile('Balance now', plain(c.balance), h('span', null, c.available < c.balance
@@ -667,6 +864,7 @@ export function startBoard(options) {
         tile('Taka received', taka(c.taka), h('span', null, periodText())),
         k ? tile('Real cost · only you', money(k.cost), h('span', null, k.tokens ? `${money((k.cost / k.tokens) * 100)} per 100 tokens` : periodText()), 'only-you')
           : tile('Jobs', fmtInt(made), h('span', null, periodText()))),
+      trialCard(c, detail.trial),
       entryCard(c, detail.entry),
       devicesCard(c, detail.devices),
       card('Jobs', jobsBody, { note: periodText(), bodyClass: 'dash-scroll' }),
@@ -874,18 +1072,20 @@ export function startBoard(options) {
     nameIn.focus();
   }
 
-  /** "Add a customer": name, phone, the link's name (suggested, editable) and the logo; a preview with the colours
-   * picked from the logo; then the page, its login and the welcome tokens are made at once. */
-  function openBuilder() {
+  /** "Add a customer" or "Add prospective client": name, phone, link, logo, colours, and (for prospective
+   * clients) allocated PS tokens + fixed NNT trial days starting on first Illustrator plug-in sign-in. */
+  function openBuilder({ prospective = false } = {}) {
     const origin = window.location.origin;
     const welcome = overview.welcome || 0;
     const nameIn = inputEl({ maxlength: '80', placeholder: 'e.g. Dhaka Tigers FC', autocomplete: 'off' });
     const phoneIn = inputEl({ type: 'tel', maxlength: '24', placeholder: '01XXXXXXXXX', autocomplete: 'off' });
     const slugIn = inputEl({ maxlength: '32', spellcheck: 'false', autocapitalize: 'none', autocomplete: 'off', class: 'input builder-slug' });
     const fileIn = h('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp', class: 'builder-file' });
+    const startTokensIn = prospective ? inputEl({ type: 'number', min: '0', max: '100000', step: '1', inputmode: 'numeric', value: String(welcome || 100) }) : null;
+    const nntDaysIn = prospective ? inputEl({ type: 'number', min: '0', max: '365', step: '1', inputmode: 'numeric', value: '5' }) : null;
     const slugNote = h('p', { class: 'hint' }, 'Small letters and digits. It is suggested from the name; you can change it.');
     const look = h('div', { class: 'builder-look' }, h('p', { class: 'hint' }, 'Choose the logo to see how the page will look.'));
-    const createBtn = h('button', { type: 'button', class: 'btn btn-primary' }, icon('plus'), 'Create the entry point');
+    const createBtn = h('button', { type: 'button', class: 'btn btn-primary' }, icon('plus'), prospective ? 'Create prospective client' : 'Create the entry point');
     const cancelBtn = h('button', { type: 'button', class: 'btn' }, 'Cancel');
     const body = h('div', { class: 'builder' },
       h('div', { class: 'field-grid' }, field('Customer name', nameIn), field('Phone number', phoneIn, 'To reach the customer. Shown in full on both dashboards.')),
@@ -894,8 +1094,20 @@ export function startBoard(options) {
       h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'Logo'), fileIn,
         h('p', { class: 'hint' }, 'A PNG, JPEG or WebP picture, up to 5 MB. It is used as uploaded.')),
       look,
-      welcome ? h('p', { class: 'hint' }, `The customer starts with ${fmtInt(welcome)} tokens.`) : null);
-    const dlg = modal({ title: 'Customer EntryPoint Builder', className: 'builder-dialog', body, footer: [cancelBtn, createBtn] });
+      prospective
+        ? [
+          h('div', { class: 'field-grid' },
+            field('Starting tokens (Image → HD Panel)', startTokensIn, 'Enter 0 if no panel tokens are included.'),
+            field('Trial days (Panel → Full Team Print)', nntDaysIn, 'Starts on first plug-in sign-in (0 = no NNT access).')),
+          h('p', { class: 'hint' }, 'Prospective clients lock to 1 computer by default and automatically upgrade to 2 when converted to Paid Client.'),
+        ]
+        : (welcome ? h('p', { class: 'hint' }, `The customer starts with ${fmtInt(welcome)} tokens.`) : null));
+    const dlg = modal({
+      title: prospective ? 'Add prospective client' : 'Customer EntryPoint Builder',
+      className: 'builder-dialog',
+      body,
+      footer: [cancelBtn, createBtn],
+    });
     let slugEdited = false;
     let slugFree = false;
     let colors = null; // the three colours: picked from the logo until one is changed here
@@ -981,20 +1193,36 @@ export function startBoard(options) {
     function showResult(res) {
       const c = res.client;
       const link = `${origin}${c.path}`;
-      const message = [`${c.name}: আপনার অ্যাপটি রেডি হয়েছে।`, `লিংক: ${link}`, `ইউজারনেম: ${c.username}`, `পাসওয়ার্ড: ${c.password}`,
-        res.tokens ? `আপনার অ্যাকাউন্টে ${res.tokens} টোকেন অ্যাড করা হয়েছে।` : null].filter(Boolean).join('\n');
-      const area = h('textarea', { class: 'input builder-message', readonly: true, rows: '5', 'aria-label': 'A message for the customer' });
+      const isTrial = Boolean(res.prospective);
+      const tDays = res.trial ? res.trial.nnt_days : 0;
+      const message = [
+        `${c.name}: আপনার ${isTrial ? 'ট্রায়াল ' : ''}অ্যাপটি রেডি হয়েছে।`,
+        `লিংক: ${link}`,
+        `ইউজারনেম: ${c.username}`,
+        `পাসওয়ার্ড: ${c.password}`,
+        res.tokens ? `আপনার অ্যাকাউন্টে ${res.tokens} টোকেন অ্যাড করা হয়েছে।` : null,
+        isTrial && tDays > 0 ? `প্লাগ-ইনে প্রথম সাইন ইন করার দিন থেকে ${tDays} দিন আনলিমিটেড ট্রায়াল চালু থাকবে।` : null,
+      ].filter(Boolean).join('\n');
+      const area = h('textarea', { class: 'input builder-message', readonly: true, rows: isTrial ? '6' : '5', 'aria-label': 'A message for the customer' });
       area.value = message;
       const done = h('button', { type: 'button', class: 'btn btn-primary' }, 'Done');
       done.addEventListener('click', () => closeDialog(dlg));
       replace(dlg.querySelector('.modal-body'), h('div', { class: 'builder' },
-        h('p', { class: 'pay-clear' }, icon('check'), `${c.name}’s entry point is ready and works now.`),
+        h('p', { class: 'pay-clear' }, icon('check'), `${c.name}’s ${isTrial ? 'prospective trial account' : 'entry point'} is ready and works now.`),
         h('dl', { class: 'spec-list entry-list' },
           h('dt', null, 'Link'), h('dd', { class: 'entry-value' }, h('a', { href: c.path, target: '_blank', rel: 'noopener' }, link), copyBtn(link, 'The link')),
           codeRow('Username', c.username, 'The username'), codeRow('Password', c.password, 'The password'),
           h('dt', null, 'Phone'), h('dd', null, c.phone),
-          h('dt', null, 'Tokens'), h('dd', null, res.tokens ? `${fmtInt(res.tokens)} welcome tokens added` : 'None added (tokens are off, or the welcome tokens are set to 0)')),
-        callout('info', 'You can see and change this login later on the customer’s page here, under Clients.'),
+          h('dt', null, 'Tokens'), h('dd', null, res.tokens ? `${fmtInt(res.tokens)} ${isTrial ? 'trial' : 'welcome'} tokens added` : '0 tokens added'),
+          isTrial ? [
+            h('dt', null, 'NNT trial'),
+            h('dd', null, tDays > 0 ? `${fmtInt(tDays)} day${tDays === 1 ? '' : 's'} (starts on first plug-in sign-in)` : '0 days (no NNT access)'),
+            h('dt', null, 'Computer limit'),
+            h('dd', null, `${fmtInt(res.max_devices || 1)} locked computer`),
+          ] : null),
+        callout('info', isTrial
+          ? 'Manage, extend, or convert this trial anytime under Prospective Clients.'
+          : 'You can see and change this login later on the customer’s page here, under Clients.'),
         h('div', { class: 'field' }, h('span', { class: 'field-label' }, 'A message to send the customer'), area,
           h('div', null, h('button', { type: 'button', class: 'btn btn-sm', onClick: () => copy(message, 'The message') }, icon('copy'), 'Copy the message')))));
       replace(dlg.querySelector('.modal-footer'), done);
@@ -1016,6 +1244,23 @@ export function startBoard(options) {
       form.append('phone', phoneIn.value);
       form.append('slug', slugIn.value);
       if (colors) form.append('colors', JSON.stringify(colors));
+      if (prospective) {
+        const tk = Number(startTokensIn.value.trim());
+        const days = Number(nntDaysIn.value.trim());
+        if (startTokensIn.value.trim() === '' || !Number.isInteger(tk) || tk < 0 || tk > 100000) {
+          toast('Starting tokens must be a whole number from 0 to 100,000.', { kind: 'warning' });
+          startTokensIn.focus();
+          return;
+        }
+        if (nntDaysIn.value.trim() === '' || !Number.isInteger(days) || days < 0 || days > 365) {
+          toast('Trial days must be a whole number from 0 to 365.', { kind: 'warning' });
+          nntDaysIn.focus();
+          return;
+        }
+        form.append('prospective', '1');
+        form.append('start_tokens', String(tk));
+        form.append('nnt_days', String(days));
+      }
       form.append('logo', file, file.name);
       setBusy(createBtn, true, 'Creating…');
       try {
@@ -1093,7 +1338,7 @@ export function startBoard(options) {
       onChange: (v) => { prefs.jobsRange = v; savePrefs(); load(); },
     });
     const picker = h('select', { class: 'select', 'aria-label': 'Client' }, h('option', { value: '' }, 'Everyone'),
-      overview.clients.map((c) => h('option', { value: c.slug }, c.name)),
+      overview.clients.map((c) => h('option', { value: c.slug }, c.prospective ? `${c.name} (Prospective)` : c.name)),
       h('option', { value: DEMO_JOBS }, 'Demo login')); // its jobs are listed too (no tokens)
     picker.value = prefs.jobsClient;
     if (picker.value !== prefs.jobsClient) prefs.jobsClient = ''; // a client that is gone

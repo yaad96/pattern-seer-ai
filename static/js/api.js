@@ -377,6 +377,16 @@ export const api = {
     return request('POST', `/api/devices/${seg(slug)}/limit`, { json: { max_devices: maxDevices } });
   },
 
+  /** POST /api/clients/{slug}/trial/extend {days} -> {ok, slug, trial}: extend a prospective client's NNT trial. */
+  extendClientTrial(slug, days) {
+    return request('POST', `/api/clients/${seg(slug)}/trial/extend`, { json: { days } });
+  },
+
+  /** POST /api/clients/{slug}/trial/convert -> {ok, slug, trial, devices}: convert a prospective client to paid. */
+  convertClientTrial(slug) {
+    return request('POST', `/api/clients/${seg(slug)}/trial/convert`);
+  },
+
   /** GET /api/admin/sheet-script -> {script, version}: the Apps Script for the Google Sheet, with this machine's
    * secret in it (the head admin; the Supreme dashboard's Settings copies it for pasting into the sheet). */
   sheetScript() {

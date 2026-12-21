@@ -947,3 +947,185 @@ def test_documents_manuals_routes_auth(tmp_path, monkeypatch) -> None:
         assert c.get("/manuals/tool1").status_code == 404
 
 
+def test_prospective_clients_lifecycle_and_enforcement(tmp_path) -> None:
+    """Prospective Clients: partner/admin create with custom tokens + NNT trial days, 1 locked PC, countdown starts on
+    first plug-in sign-in, expiry locks NNT only (PS tokens & History stay usable), extend restarts expired trial,
+    and convert unlocks unlimited NNT + upgrades 1-PC cap to default 2 PCs."""
+    from datetime import datetime, timedelta, timezone
+
+    # Put tokens.json in a temp client_assets dir so token allocation & charging are active
+    assets = tmp_path / "client_assets"
+    assets.mkdir()
+    (assets / "tokens.json").write_text(
+        json.dumps({"prices": {"front": 40, "back_picture": 30, "back_same": 0, "sleeve": 30, "design": 75,
+                               "job_1_panel": 40, "job_2_panels": 70, "job_3_panels": 100}}),
+        encoding="utf-8",
+    )
+    settings = make_settings(
+        tmp_path,
+        client_assets_dir=assets,
+        app_password="studio-secret",
+        demo_password="demo-secret",
+        partner_password="partner-secret",
+        naam_nambar=True,
+        naam_nambar_clients=True,
+    )
+    app = create_app(settings)
+    dev1 = "a1" * 16
+    dev2 = "b2" * 16
+    logo_bytes = jersey_png((200, 200))
+
+    with TestClient(app) as c:
+        # Partner creates a prospective client with 150 tokens and 5 NNT trial days
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
+        created = c.post(
+            "/api/clients",
+            data={
+                "name": "Trial Shop BD",
+                "phone": "01711223344",
+                "slug": "trialshop",
+                "prospective": "1",
+                "start_tokens": "150",
+                "nnt_days": "5",
+            },
+            files={"logo": ("logo.png", logo_bytes, "image/png")},
+        )
+        assert created.status_code == 201, created.text
+        cj = created.json()
+        assert cj["prospective"] is True
+        assert cj["tokens"] == 150
+        assert cj["balance"] == 150
+        assert cj["max_devices"] == 1
+        assert cj["trial"]["state"] == "pending"
+        assert cj["trial"]["nnt_days"] == 5
+        assert cj["trial"]["started_at"] is None
+        password = cj["client"]["password"]
+
+        # Dashboard overview exposes prospective flag, trial status, and 1-PC limit
+        ov = c.get("/api/tokens/clients").json()
+        row = next(r for r in ov["clients"] if r["slug"] == "trialshop")
+        assert row["prospective"] is True
+        assert row["trial"]["state"] == "pending"
+        assert row["devices"]["max_devices"] == 1
+
+        # Web login does NOT start the NNT trial countdown
+        c.cookies.clear()
+        assert c.post("/login", data={"username": "trialshop", "password": password}, follow_redirects=False).status_code == 303
+        assert app.state.trials.view("trialshop")["state"] == "pending"
+        # Client cannot extend or convert their own trial
+        assert c.post("/api/clients/trialshop/trial/extend", json={"days": 5}).status_code == 403
+        assert c.post("/api/clients/trialshop/trial/convert").status_code == 403
+
+        # Plug-in first login step 1 (confirm_device): still pending, does NOT start clock
+        c.cookies.clear()
+        r_conf = c.post("/api/plugin/login", json={
+            "username": "trialshop", "password": password, "device_id": dev1, "device_label": "Shop PC 1", "confirm_register": False,
+        })
+        assert r_conf.status_code == 200
+        assert r_conf.json()["status"] == "confirm_device"
+        assert r_conf.json()["max_devices"] == 1
+        assert app.state.trials.view("trialshop")["state"] == "pending"
+
+        # Plug-in first login step 2 (confirmed): starts 5-day NNT trial & locks PC 1
+        r_ok = c.post("/api/plugin/login", json={
+            "username": "trialshop", "password": password, "device_id": dev1, "device_label": "Shop PC 1", "confirm_register": True,
+        })
+        assert r_ok.status_code == 200, r_ok.text
+        assert r_ok.json()["ok"] is True
+        assert r_ok.json()["trial"]["state"] == "active"
+        assert r_ok.json()["trial"]["days_left"] == 5
+        dev1_cookie = c.cookies.get("jhs_session")
+        assert dev1_cookie
+
+        # PC 2 is blocked by the 1-PC prospective limit
+        c.cookies.clear()
+        r_pc2 = c.post("/api/plugin/login", json={
+            "username": "trialshop", "password": password, "device_id": dev2, "device_label": "Shop PC 2", "confirm_register": True,
+        })
+        assert r_pc2.status_code == 403
+        assert r_pc2.json()["code"] == "device_limit"
+
+        # Active trial: /api/config reports active nnt_trial with Cache-Control: no-store and NNT config works
+        c.cookies.clear()
+        c.cookies.set("jhs_session", dev1_cookie)
+        hdrs = {"X-PS-Device": dev1}
+        cfg_res = c.get("/api/config", headers=hdrs)
+        assert cfg_res.headers.get("cache-control") == "no-store"
+        cfg = cfg_res.json()
+        assert cfg["nnt_trial"]["state"] == "active"
+        assert cfg["nnt_trial"]["allowed"] is True
+        assert c.get("/api/naam/config?page=client:trialshop", headers=hdrs).status_code == 200
+
+        # Expire the trial: NNT routes return 403 trial_expired, while PS recreate & History still work!
+        past = (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat(timespec="seconds")
+        app.state.trials._clients["trialshop"]["expires_at"] = past
+        cfg_exp = c.get("/api/config", headers=hdrs).json()
+        assert cfg_exp["nnt_trial"]["state"] == "expired"
+        assert cfg_exp["nnt_trial"]["allowed"] is False
+
+        nnt_blocked = c.get("/api/naam/config?page=client:trialshop", headers=hdrs)
+        assert nnt_blocked.status_code == 403
+        assert nnt_blocked.json()["code"] == "trial_expired"
+
+        # Leftover PS tokens and History still work after NNT expiry!
+        assert c.get("/api/tokens/mine", headers=hdrs).status_code == 200
+        assert c.get("/api/jobs", headers=hdrs).status_code == 200
+        assert c.get("/api/naam/history", headers=hdrs).status_code == 200
+        ps_job = c.post(
+            "/api/recreate",
+            headers=hdrs,
+            files={"image": ("ref.png", jersey_png((200, 260)), "image/png")},
+            data={"options": json.dumps({"mode": "panels", "panels": ["front"], "resolution": "1K"})},
+        )
+        assert ps_job.status_code == 202, ps_job.text
+        wait_for(c, ps_job.json()["job_id"])
+
+        # Partner extends expired trial by +7 days -> restarts fresh from now & unlocks NNT immediately
+        c.cookies.clear()
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
+        ext = c.post("/api/clients/trialshop/trial/extend", json={"days": 7})
+        assert ext.status_code == 200, ext.text
+        assert ext.json()["trial"]["state"] == "active"
+        assert ext.json()["trial"]["days_left"] == 7
+
+        c.cookies.clear()
+        c.cookies.set("jhs_session", dev1_cookie)
+        assert c.get("/api/naam/config?page=client:trialshop", headers=hdrs).status_code == 200
+
+        # Partner converts prospective client to Paid Client -> unlimited NNT + 2-PC default limit!
+        c.cookies.clear()
+        assert c.post("/login", data={"username": "partner", "password": "partner-secret"}, follow_redirects=False).status_code == 303
+        conv = c.post("/api/clients/trialshop/trial/convert")
+        assert conv.status_code == 200, conv.text
+        assert conv.json()["trial"]["prospective"] is False
+        assert conv.json()["trial"]["status"] == "converted"
+        assert conv.json()["trial"]["state"] == "unlimited"
+        assert conv.json()["devices"]["max_devices"] == 2
+        # Extending/converting a regular/converted client returns 409
+        assert c.post("/api/clients/trialshop/trial/extend", json={"days": 3}).status_code == 409
+        assert c.post("/api/clients/trialshop/trial/convert").status_code == 409
+
+        # Zero-token, zero-day prospective client edge case
+        zero_res = c.post(
+            "/api/clients",
+            data={"name": "Zero Trial", "phone": "01811223344", "slug": "zerotrial",
+                  "prospective": "1", "start_tokens": "0", "nnt_days": "0"},
+            files={"logo": ("logo.png", logo_bytes, "image/png")},
+        )
+        assert zero_res.status_code == 201, zero_res.text
+        assert zero_res.json()["tokens"] == 0
+        assert zero_res.json()["trial"]["state"] == "expired"
+        assert zero_res.json()["trial"]["allowed"] is False
+
+        # After conversion, PC 2 can now prompt for slot 2 of 2!
+        c.cookies.clear()
+        r_pc2_ok = c.post("/api/plugin/login", json={
+            "username": "trialshop", "password": password, "device_id": dev2, "device_label": "Shop PC 2", "confirm_register": False,
+        })
+        assert r_pc2_ok.status_code == 200
+        assert r_pc2_ok.json()["status"] == "confirm_device"
+        assert r_pc2_ok.json()["slot"] == 2
+        assert r_pc2_ok.json()["max_devices"] == 2
+
+
+
