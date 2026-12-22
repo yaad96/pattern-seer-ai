@@ -169,6 +169,89 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
         h('strong', { class: 'start-step-title' }, title),
         h('span', { class: 'start-step-desc' }, detail)));
 
+    const folderLabel = pluginInfo && pluginInfo.version
+      ? `Downloads \u203a Design-Solutions-${pluginInfo.version}`
+      : 'Downloads \u203a Design-Solutions';
+
+    const winStage1 = h('div', { class: 'win-stage', 'data-no-translate': '', 'aria-hidden': 'true' },
+      h('div', { class: 'win-bar' }, h('span', { class: 'win-crumb' }, folderLabel)),
+      h('div', { class: 'win-file-row is-selected' },
+        h('span', { class: 'win-file-ic is-bat' }, '>_'),
+        h('span', null, 'Install on Windows'),
+        h('span', { class: 'win-rclick-tag' }, 'Right-click')),
+      h('div', { class: 'win-file-row' }, h('span', { class: 'win-file-ic is-txt' }, '\u2261'), 'Read me'),
+      h('div', { class: 'win-file-row' }, h('span', { class: 'win-file-ic is-folder' }, '\u25a3'), 'PatternSeer'),
+      h('div', { class: 'win-ctx-menu' },
+        h('div', { class: 'win-ctx-icons' },
+          h('span', null, '\u2702'), h('span', null, '\u29c9'), h('span', null, '\u270e'), h('span', null, '\u2715')),
+        h('div', { class: 'win-ctx-item' }, 'Open'),
+        h('div', { class: 'win-ctx-item' }, 'Run as administrator'),
+        h('div', { class: 'win-ctx-item' }, 'Edit in Notepad'),
+        h('div', { class: 'win-ctx-sep' }),
+        h('div', { class: 'win-ctx-item is-hl' }, h('span', null, 'Properties'), h('span', null, 'Alt+Enter'))));
+
+    const winStage2 = h('div', { class: 'win-stage', 'data-no-translate': '', 'aria-hidden': 'true' },
+      h('div', { class: 'win-prop' },
+        h('div', { class: 'win-prop-bar' }, h('span', null, 'Install on Windows Properties'), h('span', null, '\u2715')),
+        h('div', { class: 'win-prop-tabs' },
+          h('span', { class: 'win-prop-tab is-active' }, 'General'),
+          h('span', { class: 'win-prop-tab' }, 'Security'),
+          h('span', { class: 'win-prop-tab' }, 'Details')),
+        h('div', { class: 'win-prop-body' },
+          h('div', { class: 'win-prop-meta' },
+            h('span', null, 'Type of file:'), h('b', null, 'Windows Batch File (.bat)'),
+            h('span', null, 'Location:'), h('b', null, 'C:\\Users\\...\\Downloads'),
+            h('span', null, 'Size:'), h('b', null, '1.92 KB')),
+          h('div', { class: 'win-prop-sec' },
+            h('div', { class: 'win-prop-sec-txt' },
+              h('b', null, 'Security: '),
+              'This file came from another computer and might be blocked to help protect this computer.'),
+            h('span', { class: 'win-chk-unblock' }, h('span', { class: 'win-chk-box' }, '\u2713'), 'Unblock')),
+          h('div', { class: 'win-prop-foot' },
+            h('span', { class: 'win-btn is-hl' }, 'OK'),
+            h('span', { class: 'win-btn' }, 'Cancel'),
+            h('span', { class: 'win-btn is-hl' }, 'Apply')))));
+
+    const winStage3 = h('div', { class: 'win-stage', 'data-no-translate': '', 'aria-hidden': 'true' },
+      h('div', { class: 'win-bar' }, h('span', { class: 'win-crumb' }, folderLabel)),
+      h('div', { class: 'win-file-row is-selected' },
+        h('span', { class: 'win-file-ic is-bat' }, '>_'),
+        h('span', null, 'Install on Windows'),
+        h('span', { class: 'win-dbl-tag' }, '2\u00d7 Click')),
+      h('div', { class: 'win-cmd' },
+        h('div', { class: 'win-cmd-bar' }, h('span', null, 'C:\\Windows\\system32\\cmd.exe'), h('span', null, '\u2014 \u25a1 \u2715')),
+        h('div', { class: 'win-cmd-body' },
+          h('div', { class: 'win-cmd-ok' }, '\u2713 Design Solutions is installed.'),
+          h('div', { class: 'win-cmd-line' }, 'Next: open Illustrator, then'),
+          h('div', null, 'Window > Extensions > Design Solutions'),
+          h('div', { class: 'win-cmd-dim' }, 'Press any key to continue . . .'))));
+
+    const winStep = (n, heading, stage, caption) => h('div', { class: 'win-step' },
+      h('div', { class: 'win-step-top' },
+        h('span', { class: 'win-step-num', 'data-no-translate': '' }, n),
+        h('div', { class: 'win-step-h' }, heading)),
+      stage,
+      h('p', { class: 'win-step-p' }, caption));
+
+    const unblockGuide = h('details', { class: 'unblock-box' },
+      h('summary', { class: 'unblock-head' },
+        h('div', { class: 'unblock-head-left' },
+          h('span', { class: 'unblock-dot', 'data-no-translate': '', 'aria-hidden': 'true' }, 'i'),
+          h('div', { class: 'unblock-head-text' },
+            h('span', { class: 'unblock-title' }, 'If Windows 11 shows “Smart App Control blocked a file”'),
+            h('span', { class: 'unblock-sub' }, 'Fix it in 10 seconds with 3 steps'))),
+        h('span', { class: 'unblock-pill unblock-pill-closed' }, 'Show visual guide'),
+        h('span', { class: 'unblock-pill unblock-pill-open' }, 'Hide guide')),
+      h('div', { class: 'win-grid' },
+        winStep('১', 'Right-click the file \u2192 Properties', winStage1,
+          'In the unzipped folder, right-click Install on Windows (.bat) and click Properties at the bottom.'),
+        winStep('২', 'Tick Unblock \u2192 Apply \u2192 OK', winStage2,
+          'At the bottom of the General tab, tick the Unblock box, then click Apply and OK.'),
+        winStep('৩', 'Double-click again', winStage3,
+          'Double-click Install on Windows again to finish installing with no block.')),
+      h('p', { class: 'unblock-foot' },
+        'Tip: If Windows 10 shows “Windows protected your PC”, click More info \u2192 Run anyway.'));
+
     return h('section', { class: 'card start-guide-card' },
       h('div', { class: 'card-header start-guide-head' },
         h('h3', { class: 'card-title' }, 'How to get started'),
@@ -178,7 +261,8 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
           step('১', 'Download & unzip', 'Click “Download plug-in” below to download and unzip the ZIP file.'),
           step('২', 'Install the plug-in', 'Close Adobe Illustrator, then double-click Install on Windows.bat (Windows) or Install on Mac.command (Mac).'),
           step('৩', 'Sign in inside Illustrator', 'Reopen Adobe Illustrator, go to Window > Extensions > Design Solutions, sign in with your username & password, and confirm registering this computer the first time.'),
-          step('৪', 'Language & auto-updates', 'Switch between English / Bangla at the top anytime. When a new version arrives, an update bar appears at the top.'))));
+          step('৪', 'Language & auto-updates', 'Switch between English / Bangla at the top anytime. When a new version arrives, an update bar appears at the top.')),
+        unblockGuide));
   }
 
   function pluginCard() {
