@@ -310,7 +310,7 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
     return h('section', { class: 'card manuals-card' },
       h('div', { class: 'card-header manuals-card-head' },
         h('h3', { class: 'card-title' }, 'User manuals (Bangla)'),
-        h('span', { class: 'badge badge-accent' }, '6-page visual guide')),
+        h('span', { class: 'badge badge-accent' }, 'Visual step-by-step guide')),
       h('div', { class: 'card-body' },
         h('div', { class: 'manuals-grid' },
           tileCard({

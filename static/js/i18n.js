@@ -621,7 +621,7 @@ const BN = new Map(Object.entries({
   'Double-click Install on Windows again to finish installing with no block.': 'এবার আবার Install on Windows ডাবল-ক্লিক করুন — কোনো ব্লক ছাড়াই ইনস্টল হয়ে যাবে।',
   'Tip: If Windows 10 shows “Windows protected your PC”, click More info → Run anyway.': 'টিপ: Windows 10-এ “Windows protected your PC” দেখালে More info → Run anyway ক্লিক করুন।',
   'User manuals (Bangla)': 'ব্যবহারের গাইড (বাংলা ম্যানুয়াল)',
-  '6-page visual guide': '৬ পৃষ্ঠার ছবিসহ গাইড',
+  'Visual step-by-step guide': 'ছবিসহ সম্পূর্ণ গাইড',
   'Tool 1': 'টুল ১',
   'Tool 2': 'টুল ২',
   'From jersey photo to print-ready HD panels': 'ছবি থেকে প্রিন্ট-রেডি HD প্যানেল বানানোর সম্পূর্ণ গাইড',

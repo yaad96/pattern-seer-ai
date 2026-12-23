@@ -100,7 +100,7 @@ export function createDocumentsTab() {
           key: 'tool1',
           titleEn: names.tool1_en,
           titleBn: names.tool1_bn,
-          summary: '6-page Bangla visual guide: photo upload, crop & rotate, half vs full sleeve, 3 gradient modes, and opening print-ready panels in Illustrator.',
+          summary: '7-page Bangla visual guide: photo upload, crop & rotate, half vs full sleeve, 2 generation modes with 5 real examples, and opening print-ready panels in Illustrator.',
         }),
         manualCard({
           key: 'tool2',
@@ -108,7 +108,7 @@ export function createDocumentsTab() {
           titleBn: names.tool2_bn,
           summary: '6-page Bangla visual guide: Front/Back setup, sample style sync, player lists, size charts, box vs cut-out shapes, and 64" roll print files.',
         })),
-      h('p', { class: 'hint' }, 'Both manuals reflect your latest feature names automatically. Open a manual and click “PDF সেভ / প্রিন্ট করুন” at the top to save or share as a 6-page A4 PDF.'));
+      h('p', { class: 'hint' }, 'Both manuals reflect your latest feature names automatically. Open a manual and click “PDF সেভ / প্রিন্ট করুন” at the top to save or share as an A4 PDF.'));
   }
 
   function apply(next) {
