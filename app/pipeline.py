@@ -918,8 +918,11 @@ class JobManager:
         the model copied the front instead (2026-11-02). Then the sleeve, which sees the whole picture, the finished
         front panel (without the front: the back panel) and any back picture; a back without a picture is the front
         mirrored or copied. A sleeve asked for alone is drawn from the client's picture only. With the client's own
-        sleeve picture (`sleeve_reference`, /customerep), the sleeve is drawn from that picture and the finished front
-        (or back) panel, and the reference check judges that picture and labels only the sleeve."""
+        sleeve picture (`sleeve_reference`, /customerep), a half sleeve is drawn from that picture and the finished
+        front (or back) panel. Any full sleeve (`sleeve_length == "full"`, cropped or uncropped) is drawn without the
+        finished front/back anchor (`Image 2`) because its 6:7 portrait canvas otherwise lets the front body bleed
+        onto the sleeve (2026-12-24); the reference check judges the sleeve picture when given and labels only the
+        sleeve."""
         check: asyncio.Task[ReferenceAnalysis | None] | None = None
         back_task: asyncio.Task[None] | None = None
         try:
@@ -944,11 +947,17 @@ class JobManager:
                 anchor = front
             elif back_task is not None:
                 self._save(job, f"Drawing the back panel with {model}")
-                if sleeve is not None:
+                if sleeve is not None and opts.sleeve_length != "full":
                     await back_task
                     anchor = back
+            # A full sleeve (24 x 28 in, 6:7 portrait) has nearly the same portrait proportions as the front body panel
+            # (25 x 34 in): passing the finished front as Image 2 makes the image model copy the front's centre layout
+            # or body gradient onto the sleeve (just as happened on backs on 2026-11-02). Omit Image 2 on all full
+            # sleeves (cropped or uncropped); half sleeves (12:7 landscape) keep Image 2 for colour and scale matching.
+            own_sleeve_pic = sleeve_reference is not None
+            use_sleeve_anchor = sleeve is not None and opts.sleeve_length != "full"
             anchor_panel = None
-            if sleeve is not None and anchor is not None:
+            if use_sleeve_anchor and anchor is not None:
                 raw = self.store.read_file(job.id, anchor.raw) if anchor.status == "succeeded" and anchor.raw else None
                 if raw is not None:
                     anchor_img = await asyncio.to_thread(imgio.decode_model_output, raw)
@@ -967,12 +976,12 @@ class JobManager:
                     self._save(job, "Checking which parts the reference shows")
                 analysis = await check  # bounded: the check has its own provider timeout
                 if analysis is not None:
-                    only = ("sleeve",) if sleeve_reference is not None else None  # it saw the sleeve's picture only
+                    only = ("sleeve",) if own_sleeve_pic else None  # it saw the sleeve's picture only
                     visibility = self._apply_reference_analysis(job, analysis, only=only)
 
             work: list[Awaitable[None]] = []
             if sleeve is not None:
-                own = sleeve_reference is not None  # its own picture replaces the whole picture and the back picture
+                own = own_sleeve_pic  # its own picture replaces the whole picture and the back picture
                 images = [img for img in ((sleeve_reference if own else whole_reference), anchor_panel,
                                           None if own else back_reference) if img is not None]
                 prompt = self._panel_prompt(
@@ -1647,7 +1656,8 @@ class JobManager:
             whole = reference if opts.panels == ["sleeve"] else await stored("input_full.png", "reference") or reference
         anchor = next((v for v in job.variants if v.panel == ("front" if "front" in opts.panels else "back")), None)
         anchor_panel = None
-        if anchor is not None and anchor is not variant and anchor.status == "succeeded":
+        use_sleeve_anchor = opts.sleeve_length != "full"
+        if use_sleeve_anchor and anchor is not None and anchor is not variant and anchor.status == "succeeded":
             anchor_panel = await stored(anchor.raw, "current_design")
         parts = job.reference_analysis.parts if job.reference_analysis else []
         visibility = next((p.visibility for p in parts if p.part == "sleeve"), None)

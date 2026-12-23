@@ -202,9 +202,43 @@ def test_panels_with_a_turned_crop_and_a_full_sleeve(client):
     used = Image.open(io.BytesIO(client.get(f"/files/{job['id']}/input_1.png").content))
     assert used.size == (200, 400)  # the box's own size, upright: half the picture's width, four fifths of its height
     assert client.get(f"/files/{job['id']}/input_full.png").status_code == 200  # the upload it was cut from is kept
+    assert "Image 2" not in panels["sleeve"]["prompt"]["user"]  # all full sleeves omit Image 2 to prevent front bleed
+
+    # Both cropped and uncropped full sleeves (6:7 portrait) omit Image 2 so the front body never bleeds onto the
+    # sleeve; half sleeves (12:7 landscape, cropped or uncropped) still keep Image 2 for colour/scale matching.
+    r_own_full = client.post(
+        "/api/recreate",
+        files={
+            "image": ("reference.png", jersey_png((400, 500)), "image/png"),
+            "sleeve_image": ("sleeve.png", jersey_png((140, 420)), "image/png"),
+        },
+        data={"options": json.dumps({"mode": "panels", "resolution": "1K", "sleeve_length": "full"})},
+    )
+    assert r_own_full.status_code == 202, r_own_full.text
+    own_full = wait_for(client, r_own_full.json()["job_id"])
+    assert own_full["status"] == "succeeded" and "input_3.png" in own_full["inputs"]
+    own_full_sleeve = next(v for v in own_full["variants"] if v["panel"] == "sleeve")
+    assert (own_full_sleeve["aspect_ratio"], own_full_sleeve["width"], own_full_sleeve["height"]) == ("6:7", 24 * 300, 28 * 300)
+    assert "Image 2" not in own_full_sleeve["prompt"]["user"]
+
+    r_own_half = client.post(
+        "/api/recreate",
+        files={
+            "image": ("reference.png", jersey_png((400, 500)), "image/png"),
+            "sleeve_image": ("sleeve.png", jersey_png((200, 240)), "image/png"),
+        },
+        data={"options": json.dumps({"mode": "panels", "resolution": "1K", "sleeve_length": "half"})},
+    )
+    assert r_own_half.status_code == 202, r_own_half.text
+    own_half = wait_for(client, r_own_half.json()["job_id"])
+    own_half_sleeve = next(v for v in own_half["variants"] if v["panel"] == "sleeve")
+    assert (own_half_sleeve["aspect_ratio"], own_half_sleeve["width"], own_half_sleeve["height"]) == ("12:7", 24 * 300, 14 * 300)
+    assert "Image 2" in own_half_sleeve["prompt"]["user"]
+
     half = wait_for(client, recreate(client, {"mode": "panels", "resolution": "1K"}).json()["job_id"])
     sleeve = next(v for v in half["variants"] if v["panel"] == "sleeve")
     assert (sleeve["aspect_ratio"], sleeve["width"], sleeve["height"]) == ("12:7", 24 * 300, 14 * 300)  # as it always was
+    assert "Image 2" in sleeve["prompt"]["user"]
 
 
 @pytest.mark.parametrize(
