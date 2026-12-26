@@ -3,18 +3,29 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-if [ ! -x .venv/bin/python ]; then
-  PYTHON="${PYTHON:-python3}"
+find_venv_python() {
+  if [ -x .venv/bin/python ]; then
+    echo ".venv/bin/python"
+  elif [ -x .venv/Scripts/python.exe ]; then
+    echo ".venv/Scripts/python.exe"
+  fi
+}
+
+VENV_PY="$(find_venv_python)"
+if [ -z "$VENV_PY" ]; then
+  PYTHON="${PYTHON:-$(command -v python3 || command -v python || true)}"
+  [ -n "$PYTHON" ] || { echo "Python 3.11 or newer is required." >&2; exit 1; }
   "$PYTHON" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 11) else 1)' \
     || { echo "Python 3.11 or newer is required (found: $("$PYTHON" --version 2>&1))." >&2; exit 1; }
   echo "Creating virtual environment and installing dependencies..."
   "$PYTHON" -m venv .venv
-  .venv/bin/pip install --quiet --upgrade pip
-  .venv/bin/pip install --quiet -r requirements.txt
+  VENV_PY="$(find_venv_python)"
+  "$VENV_PY" -m pip install --quiet --upgrade pip
+  "$VENV_PY" -m pip install --quiet -r requirements.txt
 fi
 
 for f in .openai_api_key .anthropic_api_key; do
-  [ -e "$f" ] || { : > "$f"; chmod 600 "$f"; }
+  [ -e "$f" ] || { : > "$f"; chmod 600 "$f" 2>/dev/null || true; }
 done
 
 if ! grep -q '[^[:space:]]' .openai_api_key; then
@@ -27,4 +38,4 @@ fi
 
 # --timeout-graceful-shutdown: on Ctrl+C, stop waiting after 10 s for a stalled upload, so the app's own shutdown
 # always runs (it ends and settles the jobs under way)
-exec .venv/bin/python -m uvicorn app.main:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8000}" --timeout-graceful-shutdown 10
+exec "$VENV_PY" -m uvicorn app.main:app --host "${HOST:-127.0.0.1}" --port "${PORT:-8000}" --timeout-graceful-shutdown 10
