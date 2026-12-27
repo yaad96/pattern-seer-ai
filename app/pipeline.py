@@ -161,6 +161,7 @@ FRONT_FAILED_SLEEVE_AND_BACK = (
 BACK_FAILED_SLEEVE = "The back panel failed, so the sleeve was drawn from the reference only."
 # prepare_downloads: the vector preset made ahead of time (the EPS ZIP menu's default)
 PREPARED_PRESET = "detailed"
+TRACER_VERSION = 2  # Auto-K CIE94 + de-halo + enclosed fill-under (2026-12-27)
 # the clean-up of ready-made downloads (settings cleanup_days and cleanup_min_free_gb; JobManager.clean_downloads)
 CLEANUP_EVERY_S = 600
 CLEANUP_IN_USE_S = 1800  # a job opened in the last 30 minutes is left for later: a page may be downloading its files
@@ -1919,13 +1920,17 @@ class JobManager:
 
     def _cached(self, job_id: str, asset: VectorAsset | None) -> bool:
         """An export that can be served again: its EPS exists with today's EPS prolog and, for vectors, it has colour
-        layers. Exports made before the layered tracer (no layers or PDF), or by an EPS writer whose prolog has
-        changed since (the panel ZIP's combined EPS needs today's), are made again under the same names."""
+        layers made by the current tracer version plus its SVG/PDF companions on disk."""
         path = self.store.file_path(job_id, asset.eps) if asset is not None else None
         if path is None:
             return False
-        if asset.preset not in ("raster", "hybrid") and asset.layers is None:
-            return False
+        if asset.preset not in ("raster", "hybrid"):
+            if asset.layers is None or asset.tracer_version < TRACER_VERSION:
+                return False
+            if asset.svg and self.store.file_path(job_id, asset.svg) is None:
+                return False
+            if asset.pdf and self.store.file_path(job_id, asset.pdf) is None:
+                return False
         with path.open("rb") as fh:
             return is_current_eps(fh.read(4096))
 
@@ -1988,25 +1993,31 @@ class JobManager:
             art = trace_to_vector(imgio.decode_model_output(data), preset=req.preset, colors=req.colors)
         except ValueError as exc:  # e.g. a fully transparent image, or a pattern too fine to trace
             raise JobError(str(exc), 422) from exc
-        files = {  # one compound path per colour layer in every format; EPS and PDF at the print size
-            "svg": vector_to_svg(art, title=title).encode("utf-8"),
-            "eps": vector_to_eps(art, width_pt=width_pt, height_pt=height_pt, title=title),
-            "pdf": vector_to_pdf(art, width_pt=width_pt, height_pt=height_pt, title=title),
-        }
-        names = {ext: f"{stem}_{key}.{ext}" for ext in files}
-        for ext, body in files.items():
-            self.store.write_file(job_id, names[ext], body)
+        svg_name, eps_name, pdf_name = f"{stem}_{key}.svg", f"{stem}_{key}.eps", f"{stem}_{key}.pdf"
+        # Write each format sequentially and drop its bytes buffer before building the next (saves RAM on small VMs).
+        svg_bytes = vector_to_svg(art, title=title).encode("utf-8")
+        self.store.write_file(job_id, svg_name, svg_bytes)
+        del svg_bytes
+        eps_bytes = vector_to_eps(art, width_pt=width_pt, height_pt=height_pt, title=title)
+        eps_len = len(eps_bytes)
+        self.store.write_file(job_id, eps_name, eps_bytes)
+        del eps_bytes
+        pdf_bytes = vector_to_pdf(art, width_pt=width_pt, height_pt=height_pt, title=title)
+        pdf_len = len(pdf_bytes)
+        self.store.write_file(job_id, pdf_name, pdf_bytes)
+        del pdf_bytes
         return VectorAsset(
             preset=req.preset,
-            eps=names["eps"],
-            svg=names["svg"],
-            pdf=names["pdf"],
+            eps=eps_name,
+            svg=svg_name,
+            pdf=pdf_name,
             colors=len(art.layers),
             paths=art.subpath_count,
             layers=len(art.layers),
             anchors=art.anchor_count,
-            eps_bytes=len(files["eps"]),
-            pdf_bytes=len(files["pdf"]),
+            eps_bytes=eps_len,
+            pdf_bytes=pdf_len,
+            tracer_version=TRACER_VERSION,
         )
 
     # ------------------------------------------------------------------

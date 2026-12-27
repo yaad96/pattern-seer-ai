@@ -2005,8 +2005,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             media_type = MEDIA_TYPES.get(path.suffix.lower()) if path else None
             if path is None or media_type is None:
                 raise HTTPException(404, "File not found.")
-            headers = {"Cache-Control": "private, max-age=31536000, immutable"}
-            if path.suffix.lower() == ".svg":
+            suffix = path.suffix.lower()
+            # Vector exports can be regenerated in-place when tracer_version bumps; never lock them in immutable cache.
+            cc = "private, no-cache" if suffix in (".eps", ".svg", ".pdf") else "private, max-age=31536000, immutable"
+            headers = {"Cache-Control": cc}
+            if suffix == ".svg":
                 headers["Content-Security-Policy"] = "default-src 'none'; style-src 'unsafe-inline'"
             return FileResponse(
                 path,

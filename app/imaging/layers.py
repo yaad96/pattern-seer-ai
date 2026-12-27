@@ -25,6 +25,8 @@ class Subpath:
 
     start: Point
     segments: list[Segment] = field(default_factory=list)
+    # Optional cluster id pairing one outer contour with its exact nested holes (from vtracer <path> owner).
+    group: int | None = None
 
     @property
     def anchor_count(self) -> int:

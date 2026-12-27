@@ -377,3 +377,120 @@ def test_hybrid_gradient_separation_edge_cases_and_combine(tmp_path):
         combine_eps([(tampered, 0, 0)], width_pt=140.0, height_pt=170.0)
     with pytest.raises(ValueError):
         combine_eps_files([(tampered_path, 0, 0)], tmp_path / "bad.eps", width_pt=140.0, height_pt=170.0)
+
+
+def test_auto_k_dehalo_vectorize_invariants():
+    from PIL import ImageDraw, ImageFilter, ImageOps
+
+    from app.imaging.vectorize import PRESETS, prepare_trace_image, trace_to_vector
+
+    # 1. Anti-aliased 2-colour geometric art stays strictly 2 layers even under `detailed` (32-colour cap).
+    im2 = Image.new("RGB", (320, 320), (10, 12, 10))
+    d2 = ImageDraw.Draw(im2)
+    d2.polygon([(160, 28), (292, 160), (160, 292), (28, 160)], outline=(156, 232, 76), width=18)
+    im2_aa = im2.filter(ImageFilter.GaussianBlur(radius=1.1))
+    art2 = trace_to_vector(im2_aa, preset="detailed")
+    assert len(art2.layers) == 2
+
+    # 2. High-contrast edge (Navy <-> Cream) does NOT spawn phantom Laurel-Blue halo, while a real thin
+    #    Cream pinstripe sandwiched between Navy and Mid-Blue is preserved cleanly.
+    im4 = Image.new("RGB", (320, 320), (236, 227, 211))  # Cream background
+    d4 = ImageDraw.Draw(im4)
+    d4.polygon([(0, 110), (320, 170), (320, 225), (0, 165)], fill=(4, 43, 86))     # Dark Navy stripe
+    d4.polygon([(0, 169), (320, 229), (320, 290), (0, 230)], fill=(126, 181, 215)) # Mid-Blue stripe (4px Cream gap!)
+    d4.ellipse([210, 25, 295, 95], fill=(155, 183, 205))                           # Real Laurel-Blue shape
+    im4_aa = im4.filter(ImageFilter.GaussianBlur(radius=0.8))
+    poster4 = prepare_trace_image(im4_aa, PRESETS["detailed"], 32, auto_palette=True)
+    arr4 = np.asarray(poster4)
+    uniq4 = np.unique(arr4.reshape(-1, 3), axis=0)
+    assert len(uniq4) == 4
+    # Along the Navy/Cream top diagonal (left half, far from the Laurel-Blue ellipse), ZERO Laurel-Blue pixels!
+    laurel_rgb = min(uniq4.tolist(), key=lambda c: sum((a - b) ** 2 for a, b in zip(c, (155, 183, 205))))
+    left_band = arr4[int(arr4.shape[0] * 0.25) : int(arr4.shape[0] * 0.60), : int(arr4.shape[1] * 0.45)]
+    phantom_px = int(np.all(left_band == np.array(laurel_rgb, dtype=np.uint8), axis=2).sum())
+    assert phantom_px == 0
+    # Thin Cream pinstripe between Navy and Mid-Blue survives across the middle column.
+    cream_rgb = min(uniq4.tolist(), key=lambda c: sum((a - b) ** 2 for a, b in zip(c, (236, 227, 211))))
+    mid_col = arr4[int(arr4.shape[0] * 0.50) : int(arr4.shape[0] * 0.72), arr4.shape[1] // 2]
+    assert int(np.all(mid_col == np.array(cream_rgb, dtype=np.uint8), axis=1).sum()) >= 4
+
+    # 3. Mirror symmetry: Front and mirrored Back get identical palette hexes.
+    art_f = trace_to_vector(im4_aa, preset="detailed")
+    art_b = trace_to_vector(ImageOps.mirror(im4_aa), preset="detailed")
+    assert sorted(layer.hex for layer in art_f.layers) == sorted(layer.hex for layer in art_b.layers)
+
+    # 4. Transparent RGBA + single-colour solid image + legacy auto_palette=False (hybrid.py path) all succeed.
+    rgba = Image.new("RGBA", (128, 128), (0, 0, 0, 0))
+    ImageDraw.Draw(rgba).rectangle([24, 24, 104, 104], fill=(200, 30, 50, 255))
+    art_rgba = trace_to_vector(rgba, preset="standard")
+    assert len(art_rgba.layers) == 1
+    art_solid = trace_to_vector(Image.new("RGB", (64, 64), (20, 40, 80)), preset="flat")
+    assert len(art_solid.layers) == 1
+    legacy_poster = prepare_trace_image(im4_aa, PRESETS["standard"], 24, auto_palette=False)
+    assert legacy_poster.mode == "RGB"
+
+    # 5. Subtle white-on-white & dark-on-dark tonal watermarks survive (CIE94 neutral-aware merge).
+    w_wm = Image.new("RGB", (320, 320), (253, 253, 253))
+    ImageDraw.Draw(w_wm).rectangle([80, 40, 240, 280], fill=(240, 241, 242))
+    assert len(trace_to_vector(w_wm, preset="detailed").layers) == 2
+    assert len(trace_to_vector(w_wm, preset="standard").layers) == 2
+    d_wm = Image.new("RGB", (320, 320), (14, 14, 16))
+    ImageDraw.Draw(d_wm).rectangle([80, 40, 240, 280], fill=(28, 29, 32))
+    assert len(trace_to_vector(d_wm, preset="detailed").layers) == 2
+
+    # 6. <2% mid-tone badge & 2px intermediate-colour pinstripe survive (spatially-verified BLEND_DROP + tight r_core).
+    mid_im = Image.new("RGB", (400, 400), (255, 255, 255))
+    dm = ImageDraw.Draw(mid_im)
+    dm.rectangle([0, 0, 200, 400], fill=(10, 10, 10))
+    dm.rectangle([200, 0, 202, 400], fill=(128, 128, 128))  # 2px Grey pinstripe on Black/White seam
+    dm.rectangle([280, 160, 328, 208], fill=(128, 128, 128))  # ~1.4% Grey badge inside White
+    post_mid = np.asarray(prepare_trace_image(mid_im, PRESETS["detailed"], 32, auto_palette=True))
+    assert len(np.unique(post_mid.reshape(-1, 3), axis=0)) == 3
+    grey_col = min(np.unique(post_mid.reshape(-1, 3), axis=0).tolist(), key=lambda c: abs(c[0] - 128))
+    # Both the 2px stripe at x=center AND the badge survive
+    assert int(np.all(post_mid[:, post_mid.shape[1] // 2 - 4 : post_mid.shape[1] // 2 + 12] == grey_col, axis=2).sum()) > 100
+
+    # 7. Enclosed-only `_fill_under_mask`: Red bordering Yellow on White leaves ZERO Red pixels hidden under Yellow/White edge.
+    import pypdfium2 as pdfium
+
+    bleed_im = Image.new("RGB", (300, 300), (255, 255, 255))
+    db = ImageDraw.Draw(bleed_im)
+    db.rectangle([0, 0, 110, 300], fill=(210, 20, 30))      # Red (2nd largest)
+    db.rectangle([110, 90, 220, 210], fill=(250, 235, 110)) # Pastel Yellow (smallest, touches both Red & White)
+    bleed_art = trace_to_vector(bleed_im, preset="detailed")
+    doc = pdfium.PdfDocument(vector_to_pdf(bleed_art, width_pt=300.0, height_pt=300.0))
+    ren = np.asarray(doc[0].render(scale=2.0).to_pil().convert("RGB"))
+    doc.close()
+    # Along the right vertical Yellow<->White edge (x around 440 @2x, y=220..380), zero salmon-red bleed!
+    seam = ren[220:380, 434:446]
+    red_bleed = ((seam[..., 0].astype(int) - seam[..., 1].astype(int)) > 40).sum()
+    assert int(red_bleed) == 0
+
+    # 8. Soft black-matted RGBA white cutout with black interior -> zero dark rim around the white outer border.
+    cut_a = Image.new("L", (240, 240), 0)
+    ImageDraw.Draw(cut_a).ellipse([30, 30, 210, 210], fill=255)
+    cut_a = cut_a.filter(ImageFilter.GaussianBlur(radius=3.0))
+    cut_rgb = Image.new("RGB", (240, 240), (255, 255, 255))
+    ImageDraw.Draw(cut_rgb).rectangle([95, 95, 145, 145], fill=(10, 10, 10))
+    a_f = np.asarray(cut_a, dtype=np.float32)[..., None] / 255.0
+    premul = np.clip(np.round(np.asarray(cut_rgb, dtype=np.float32) * a_f), 0, 255).astype(np.uint8)
+    cut_rgba = Image.fromarray(np.dstack([premul, np.asarray(cut_a)]), mode="RGBA")
+    post_cut = np.asarray(prepare_trace_image(cut_rgba, PRESETS["detailed"], 32, auto_palette=True))
+    # Outer ring of opaque circle (radius ~68..90px scaled -> top edge at y~16..24%, x=50%) must stay white, not black!
+    top_rim = post_cut[int(post_cut.shape[0] * 0.12) : int(post_cut.shape[0] * 0.25), post_cut.shape[1] // 2]
+    opaque_rim = top_rim[top_rim[:, 3] >= 128]
+    assert len(opaque_rim) > 0 and int((opaque_rim[:, :3].mean(axis=1) < 80).sum()) == 0
+
+    # 9. Explicit `colors=0` raises ValueError; explicit `colors=2` preserves subtle 2-tone palette.
+    with pytest.raises(ValueError):
+        trace_to_vector(w_wm, preset="detailed", colors=0)
+    assert len(trace_to_vector(w_wm, preset="flat", colors=2).layers) == 2
+
+    # 10. `Subpath.group` O(n) batching keeps outer+hole paired without merging overlapping-bbox disjoint clusters.
+    big_outer = Subpath(start=(0.0, 0.0), segments=[("L", (float(i), 0.0)) for i in range(1, 5000)], group=0)
+    big_hole = Subpath(start=(10.0, 10.0), segments=[("L", (10.0 + float(i), 10.0)) for i in range(1, 200)], group=0)
+    inner_disjoint = Subpath(start=(50.0, 50.0), segments=[("L", (50.0 + float(i), 50.0)) for i in range(1, 5000)], group=1)
+    grouped_batches = _layer_batches([big_outer, inner_disjoint, big_hole], max_anchors=8000)
+    assert len(grouped_batches) == 2
+    g0 = next(b for b in grouped_batches if big_outer in b)
+    assert big_hole in g0 and inner_disjoint not in g0

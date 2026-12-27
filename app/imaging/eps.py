@@ -405,54 +405,62 @@ def _subpath_bbox(subpath: Subpath) -> tuple[float, float, float, float]:
 def _layer_batches(subpaths: list[Subpath], max_anchors: int = MAX_COMPOUND_ANCHORS) -> list[list[Subpath]]:
     """Group `subpaths` into compound-path batches of at most `max_anchors` anchors each.
 
-    Subpaths whose bounding boxes overlap are united into one connected cluster so every hole subpath stays in the
-    same compound path as its enclosing outer contour (preserving `evenodd` fill parity). A single connected cluster
-    that exceeds `max_anchors` on its own is kept intact.
+    When every subpath carries an explicit `group` id (assigned by `layer_trace` from vtracer's `<path>` clusters,
+    which already pair each outer contour with its exact holes), grouping runs in O(n) without over-merging
+    unrelated disjoint subpaths whose bounding boxes happen to overlap. Otherwise falls back to bbox overlap
+    Union-Find so hand-built `Subpath` lists preserve `evenodd` hole parity.
     """
     n = len(subpaths)
-    if n <= 1:
+    if n == 0:
+        return []
+    if n == 1:
         return [subpaths]
     counts = [sp.anchor_count for sp in subpaths]
     if sum(counts) <= max_anchors:
         return [subpaths]
 
-    boxes = [_subpath_bbox(sp) for sp in subpaths]
-    parent = list(range(n))
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    # Sweep along whichever axis has the smaller total span to find all overlapping bbox pairs quickly.
-    sum_x = sum(b[2] - b[0] for b in boxes)
-    sum_y = sum(b[3] - b[1] for b in boxes)
-    if sum_x <= sum_y:
-        a0, a1, b0, b1 = 0, 2, 1, 3
+    if all(sp.group is not None for sp in subpaths):
+        clusters: dict[int, list[int]] = {}
+        for idx, sp in enumerate(subpaths):
+            clusters.setdefault(int(sp.group), []).append(idx)  # type: ignore[arg-type]
     else:
-        a0, a1, b0, b1 = 1, 3, 0, 2
-    order = sorted(range(n), key=lambda idx: boxes[idx][a0])
-    for pos_i in range(n):
-        i = order[pos_i]
-        bi = boxes[i]
-        i_a1, i_b0, i_b1 = bi[a1], bi[b0], bi[b1]
-        for pos_j in range(pos_i + 1, n):
-            j = order[pos_j]
-            bj = boxes[j]
-            if bj[a0] > i_a1:
-                break
-            if i_b0 <= bj[b1] and bj[b0] <= i_b1:
-                ri, rj = find(i), find(j)
-                if ri != rj:
-                    if ri < rj:
-                        parent[rj] = ri
-                    else:
-                        parent[ri] = rj
+        boxes = [_subpath_bbox(sp) for sp in subpaths]
+        parent = list(range(n))
 
-    clusters: dict[int, list[int]] = {}
-    for idx in range(n):
-        clusters.setdefault(find(idx), []).append(idx)
+        def find(a: int) -> int:
+            while parent[a] != a:
+                parent[a] = parent[parent[a]]
+                a = parent[a]
+            return a
+
+        # Sweep along whichever axis has the smaller total span to find all overlapping bbox pairs quickly.
+        sum_x = sum(b[2] - b[0] for b in boxes)
+        sum_y = sum(b[3] - b[1] for b in boxes)
+        if sum_x <= sum_y:
+            a0, a1, b0, b1 = 0, 2, 1, 3
+        else:
+            a0, a1, b0, b1 = 1, 3, 0, 2
+        order = sorted(range(n), key=lambda idx: boxes[idx][a0])
+        for pos_i in range(n):
+            i = order[pos_i]
+            bi = boxes[i]
+            i_a1, i_b0, i_b1 = bi[a1], bi[b0], bi[b1]
+            for pos_j in range(pos_i + 1, n):
+                j = order[pos_j]
+                bj = boxes[j]
+                if bj[a0] > i_a1:
+                    break
+                if i_b0 <= bj[b1] and bj[b0] <= i_b1:
+                    ri, rj = find(i), find(j)
+                    if ri != rj:
+                        if ri < rj:
+                            parent[rj] = ri
+                        else:
+                            parent[ri] = rj
+
+        clusters = {}
+        for idx in range(n):
+            clusters.setdefault(find(idx), []).append(idx)
 
     batches: list[list[Subpath]] = []
     cur: list[Subpath] = []

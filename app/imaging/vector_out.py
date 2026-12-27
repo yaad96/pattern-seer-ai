@@ -49,6 +49,8 @@ def vector_to_svg(art: VectorArt, *, title: str = "jersey-design") -> str:
         f"<title>{_xml_text(_clean_title(title))}</title>",
     ]
     for index, layer in enumerate(art.layers, start=1):
+        if not layer.subpaths:
+            continue
         lines.append(
             f'<g id="L{index:02d}_{layer.hex[1:]}" inkscape:groupmode="layer" '
             f'inkscape:label="{_xml_text(_layer_name(index, layer))}">'

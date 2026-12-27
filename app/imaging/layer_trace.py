@@ -71,9 +71,41 @@ ALPHA_TOL = 0.6  # px: fit tolerance next to transparency, so no outline strays 
 ALPHA_REACH = 0.75  # px: how far a sharpened corner next to transparency may move
 VTRACER_MAX_CLUSTERS = 60_000  # per vtracer call; vtracer's 16-bit cluster labels panic at 65,535
 MAX_REGIONS = 300_000  # colour regions after clean-up; beyond this the vectors would be millions of anchors
+MAX_PRE_SPECKLE_REGIONS = 1_200_000  # refuse pure noise before allocating speckle-neighbour tables
+MAX_SPECKLE_TABLE_CELLS = 25_000_000  # cap (n_small * n_colours) int32 matrix at ~100 MB
+DILATE_STRIP_ROWS = 256  # strip height for low-RAM separable box dilation (~3 MB peak)
+FILL_TRAP_PX = 2  # micro-trap under exposed higher-rank regions (zero hairline gaps)
+FILL_SAFE_MARGIN_PX = 2  # clearance from lower-rank/transparent seams (zero colour bleed)
 TOO_FINE = "This image has too many tiny separate shapes to trace as vectors. Try the Flat preset or Raster EPS."
 
 Cut = tuple[int, str, int, int, int]  # (layer, "x" | "y", coordinate, from, to): a line where a mask was split
+
+
+def dilate_bool_lowram(mask: np.ndarray, radius: int) -> np.ndarray:
+    """Separable O(H*W) box dilation in row/col strips using uint16 prefix sums (~3 MB temp)."""
+    if radius <= 0:
+        return mask.copy()
+    h, w = mask.shape
+    horiz = np.empty((h, w), dtype=bool)
+    for y0 in range(0, h, DILATE_STRIP_ROWS):
+        y1 = min(h, y0 + DILATE_STRIP_ROWS)
+        p = np.pad(mask[y0:y1].astype(np.uint16), ((0, 0), (radius, radius)), mode="edge")
+        cs = np.empty((y1 - y0, p.shape[1] + 1), dtype=np.uint16)
+        cs[:, 0] = 0
+        np.cumsum(p, axis=1, dtype=np.uint16, out=cs[:, 1:])
+        horiz[y0:y1] = (cs[:, 2 * radius + 1 :] - cs[:, :w]) > 0
+        del p, cs
+    out = np.empty((h, w), dtype=bool)
+    for x0 in range(0, w, DILATE_STRIP_ROWS):
+        x1 = min(w, x0 + DILATE_STRIP_ROWS)
+        pv = np.pad(horiz[:, x0:x1].astype(np.uint16), ((radius, radius), (0, 0)), mode="edge")
+        csv = np.empty((pv.shape[0] + 1, x1 - x0), dtype=np.uint16)
+        csv[0, :] = 0
+        np.cumsum(pv, axis=0, dtype=np.uint16, out=csv[1:, :])
+        out[:, x0:x1] = (csv[2 * radius + 1 :, :] - csv[:h, :]) > 0
+        del pv, csv
+    del horiz
+    return out
 
 
 def trace_layers(posterized: Image.Image, params: LayerParams) -> VectorArt:
@@ -92,7 +124,7 @@ def trace_layers(posterized: Image.Image, params: LayerParams) -> VectorArt:
     rank[order] = np.arange(len(order))
     node_rank = rank[colour_of]
     edges = _adjacency(comp, n_comp)
-    traced: list[tuple[np.ndarray, np.ndarray, np.ndarray]] = []
+    traced: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = []
     cuts: list[Cut] = []
     for k in range(len(order)):
         if k == 0 and transparent is None:
@@ -100,12 +132,26 @@ def trace_layers(posterized: Image.Image, params: LayerParams) -> VectorArt:
         else:
             traced.append(_trace_mask(_fill_under_mask(comp, node_rank, edges, k), k, cuts))
     near_clear = _dilate(lab == transparent) if transparent is not None else None
-    pieces, owner = _fit_layers(traced, params, near_clear, width, height, cuts)
+    del lab, comp, edges, node_rank, colour_of
+
     layers = [ColorLayer(rgb=tuple(int(v) for v in palette[c]), subpaths=[], area_px=int(areas[c])) for c in order]
     if transparent is None and layers:
         layers[0].subpaths.append(_rectangle(width, height))
-    for (start, segments), k in zip(pieces, owner):
-        layers[k].subpaths.append(Subpath(start=start, segments=segments))
+
+    cuts_by_layer: dict[int, list[Cut]] = {}
+    for cut in cuts:
+        cuts_by_layer.setdefault(cut[0], []).append(cut)
+    # Fit one layer at a time so `fit_closed` peak RAM stays small on 836 MB VMs.
+    for k in range(len(order)):
+        tk = traced[k]
+        traced[k] = _empty_polygons()
+        if not len(tk[0]):
+            continue
+        pieces, _, groups = _fit_layers([tk], params, near_clear, width, height, cuts_by_layer.get(k, []), layer_idx=k)
+        del tk
+        for (start, segments), grp in zip(pieces, groups):
+            layers[k].subpaths.append(Subpath(start=start, segments=segments, group=int(grp)))
+    layers = [lay for lay in layers if lay.subpaths]
     return VectorArt(width=width, height=height, layers=layers, fill_rule="evenodd")
 
 
@@ -194,35 +240,46 @@ def _merge_speckles(lab: np.ndarray, palette: np.ndarray, transparent: int | Non
     if area <= 1:
         return lab
     n_colours = len(palette)
-    dist = ((palette[:, None, :] - palette[None, :, :]) ** 2).sum(axis=2)  # colour distance table
+    dist = ((palette[:, None, :] - palette[None, :, :]) ** 2).sum(axis=2).astype(np.int64)
     for _ in range(SPECKLE_ROUNDS):
         comp, n, colour_of = _components(lab)
+        if n > MAX_PRE_SPECKLE_REGIONS:
+            raise ValueError(TOO_FINE)
         sizes = np.bincount(comp.ravel(), minlength=n)
         small = sizes < area
         if transparent is not None:
             small &= colour_of != transparent
         if not small.any():
             break
+        n_small = int(small.sum())
+        if n_small * n_colours > MAX_SPECKLE_TABLE_CELLS:
+            raise ValueError(TOO_FINE)
         a, b = _neighbour_pairs(comp)
         keep = small[a]
         if transparent is not None:
             keep &= colour_of[b] != transparent
         a, b = a[keep], b[keep]
-        index = np.full(n, -1, np.int64)
-        index[small] = np.arange(int(small.sum()))
-        target = colour_of.astype(np.int64)
+        index = np.full(n, -1, np.int32)
+        index[small] = np.arange(n_small, dtype=np.int32)
+        target = colour_of.astype(np.int32)
         decided = np.zeros(n, bool)
         for stable_only in (True, False):
             sel = (~small[b] if stable_only else np.ones(len(b), bool)) & ~decided[a]
             if not sel.any():
                 continue
-            counts = np.zeros((int(small.sum()), n_colours), np.int64)
+            counts = np.zeros((n_small, n_colours), np.int32)
             np.add.at(counts, (index[a[sel]], colour_of[b[sel]]), 1)
             has = counts.sum(axis=1) > 0
             ids = np.flatnonzero(small)[has]
-            score = dist[colour_of[ids]] * (counts.max() + 1) - counts[has]
-            score = np.where(counts[has] > 0, score, np.iinfo(np.int64).max)
-            target[ids] = score.argmin(axis=1)
+            c_has = counts[has]
+            max_c = int(c_has.max()) + 1
+            if max_c * 195_075 < 2_000_000_000:
+                score = dist[colour_of[ids]].astype(np.int32) * np.int32(max_c) - c_has
+                score = np.where(c_has > 0, score, np.iinfo(np.int32).max)
+            else:
+                score = dist[colour_of[ids]] * max_c - c_has.astype(np.int64)
+                score = np.where(c_has > 0, score, np.iinfo(np.int64).max)
+            target[ids] = score.argmin(axis=1).astype(np.int32)
             decided[ids] = True
         new = target[comp].astype(lab.dtype)
         if np.array_equal(new, lab):
@@ -256,13 +313,51 @@ def _adjacency(comp: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
 
 def _fill_under_mask(comp: np.ndarray, node_rank: np.ndarray, edges: tuple[np.ndarray, np.ndarray],
                      k: int) -> np.ndarray:
-    """Pixels of every connected region of colours ranked >= k that contains colour k."""
+    """Layer `k` mask: all pixels of `k` + strictly-enclosed `> k` islands + safe 2px micro-trap under exposed `> k`.
+
+    A `node_rank > k` connected component is absorbed completely only if it has zero adjacency to any
+    `node_rank < k` component (including transparent, rank -1) — preventing colour-bleed outlines along
+    lower-rank seams. Under exposed `node_rank > k` regions touching `k`, `k` tucks up to `FILL_TRAP_PX` px
+    inside while staying `FILL_SAFE_MARGIN_PX` px clear of `node_rank < k`.
+    """
     u, v = edges
-    active = node_rank >= k
-    both = active[u] & active[v]
-    roots = _union_find(len(node_rank), u[both], v[both])
-    chosen = active & np.isin(roots, roots[node_rank == k])
-    return chosen[comp]
+    above = node_rank > k
+    below = node_rank < k
+    both_above = above[u] & above[v]
+    roots = _union_find(len(node_rank), u[both_above], v[both_above])
+
+    exp_nodes = np.zeros(len(node_rank), dtype=bool)
+    au_bv = above[u] & below[v]
+    av_bu = above[v] & below[u]
+    if au_bv.any():
+        exp_nodes[u[au_bv]] = True
+    if av_bu.any():
+        exp_nodes[v[av_bu]] = True
+    exp_roots = np.unique(roots[exp_nodes]) if exp_nodes.any() else np.empty(0, dtype=np.int64)
+    exposed_above = above & np.isin(roots, exp_roots)
+
+    is_k = node_rank == k
+    unexp_above = above & (~exposed_above)
+    touches_k = np.zeros(len(node_rank), dtype=bool)
+    uk_e1 = unexp_above[u] & is_k[v]
+    uk_e2 = unexp_above[v] & is_k[u]
+    if uk_e1.any():
+        touches_k[u[uk_e1]] = True
+    if uk_e2.any():
+        touches_k[v[uk_e2]] = True
+    enclosed_roots = np.unique(roots[touches_k]) if touches_k.any() else np.empty(0, dtype=np.int64)
+    enclosed_above = unexp_above & np.isin(roots, enclosed_roots)
+
+    mask = (is_k | enclosed_above)[comp]
+    if exposed_above.any():
+        exp_mask = exposed_above[comp]
+        trapped = dilate_bool_lowram(mask, FILL_TRAP_PX) & exp_mask
+        if trapped.any():
+            below_mask = below[comp]
+            if below_mask.any():
+                trapped &= ~dilate_bool_lowram(below_mask, FILL_SAFE_MARGIN_PX)
+            mask |= trapped
+    return mask
 
 
 # ------------------------------------------------------------------------------------------ tracing
@@ -277,11 +372,11 @@ _VTRACER_PATH = re.compile(  # vtracer's own layout: d, fill, transform in this 
     r'<path d="([^"]*)" fill="#[0-9A-Fa-f]{6}" transform="translate\(([-+.\deE]+),([-+.\deE]+)\)"\s*/>')
 
 
-def _empty_polygons() -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    return np.zeros(0), np.zeros(0), np.zeros(1, np.int64)
+def _empty_polygons() -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    return np.zeros(0), np.zeros(0), np.zeros(1, np.int64), np.zeros(0, np.int64)
 
 
-def _trace_mask(mask: np.ndarray, layer: int, cuts: list[Cut]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+def _trace_mask(mask: np.ndarray, layer: int, cuts: list[Cut]) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Exact pixel outlines of a boolean mask via vtracer binary mode. The mask is cut at empty rows and
     columns into independent pieces (no 4-connected region crosses an empty line), so a sparse mask is
     traced on small canvases instead of its whole bounding box. Pieces too dense for one vtracer call are
@@ -298,7 +393,7 @@ def _trace_mask(mask: np.ndarray, layer: int, cuts: list[Cut]) -> tuple[np.ndarr
                 if type(exc).__name__ != "PanicException":
                     raise
                 raise ValueError(TOO_FINE) from exc
-            pieces.append(parse_vtracer_polygons(svg, x0, y0))
+            pieces.append(_parse_vtracer_polygons_grouped(svg, x0, y0))
     return _concat_polygons(pieces)
 
 
@@ -367,18 +462,33 @@ def _xy_cut(mask: np.ndarray) -> list[tuple[int, int, int, int]]:
     return sorted(out)
 
 
-def _concat_polygons(pieces: list[tuple[np.ndarray, np.ndarray, np.ndarray]]):
+def _concat_polygons(pieces: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]]):
     if not pieces:
         return _empty_polygons()
-    counts = np.concatenate([np.diff(off) for _, _, off in pieces])
-    return (np.concatenate([x for x, _, _ in pieces]), np.concatenate([y for _, y, _ in pieces]),
-            np.concatenate(([0], np.cumsum(counts))).astype(np.int64))
+    counts = np.concatenate([np.diff(off) for _, _, off, _ in pieces])
+    groups = []
+    g_off = 0
+    for _, _, _, grp in pieces:
+        if len(grp):
+            groups.append(grp + g_off)
+            g_off += int(grp.max()) + 1
+    all_grp = np.concatenate(groups).astype(np.int64) if groups else np.zeros(0, np.int64)
+    return (np.concatenate([x for x, _, _, _ in pieces]), np.concatenate([y for _, y, _, _ in pieces]),
+            np.concatenate(([0], np.cumsum(counts))).astype(np.int64), all_grp)
 
 
 def parse_vtracer_polygons(svg: str, dx: float = 0.0, dy: float = 0.0) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Closed polygons of a vtracer SVG written with absolute M/L/Z and a `translate` per <path>, shifted
     by (dx, dy), concatenated: (x, y, offsets). Anything else (curves, relative commands, other transforms)
     raises instead of being misread. A repeated closing vertex is dropped."""
+    x, y, off, _ = _parse_vtracer_polygons_grouped(svg, dx, dy)
+    return x, y, off
+
+
+def _parse_vtracer_polygons_grouped(
+    svg: str, dx: float = 0.0, dy: float = 0.0
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Same as `parse_vtracer_polygons`, also returning the vtracer `<path>` cluster id per subpath."""
     paths = _VTRACER_PATH.findall(svg)
     if len(paths) != svg.count("<path"):  # not vtracer's exact layout: read every tag on its own
         paths = [_path_attributes(m.group(1)) for m in _PATH_TAG.finditer(svg)]
@@ -399,15 +509,16 @@ def parse_vtracer_polygons(svg: str, dx: float = 0.0, dy: float = 0.0) -> tuple[
     if len(vals) != 2 * int(size.sum()):
         raise ValueError("vtracer path data does not match its point count")
     pts = vals.reshape(-1, 2)
+    owner_arr = np.array(owner, np.int64)
     shift = np.array([(float(tx), float(ty)) for _, tx, ty in paths]) + (dx, dy)
-    pts += np.repeat(shift[np.array(owner, np.int64)], size, axis=0)
+    pts += np.repeat(shift[owner_arr], size, axis=0)
     ends = np.cumsum(size)
     starts = ends - size
     closing = (size > 1) & np.all(pts[np.maximum(ends - 1, 0)] == pts[np.minimum(starts, max(len(pts) - 1, 0))], axis=1)
     keep = np.ones(len(pts), bool)
     keep[(ends - 1)[closing]] = False
     counts = size - closing
-    return pts[keep, 0], pts[keep, 1], np.concatenate(([0], np.cumsum(counts))).astype(np.int64)
+    return pts[keep, 0], pts[keep, 1], np.concatenate(([0], np.cumsum(counts))).astype(np.int64), owner_arr
 
 
 def _path_attributes(tag_body: str) -> tuple[str, str, str]:
@@ -805,21 +916,25 @@ def fit_closed(x, y, off, corner, tin, tout, tol: np.ndarray) -> list[tuple[tupl
     return out
 
 
-def _fit_layers(traced: list[tuple[np.ndarray, np.ndarray, np.ndarray]], params: LayerParams,
-                near_clear: np.ndarray | None, width: int, height: int, cuts: list[Cut]) -> tuple[list, list[int]]:
-    """Midline, corners and curve fit for the outlines of every layer at once. Outline points next to
+def _fit_layers(traced: list[tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]], params: LayerParams,
+                near_clear: np.ndarray | None, width: int, height: int, cuts: list[Cut],
+                layer_idx: int | None = None) -> tuple[list, list[int], list[int]]:
+    """Midline, corners and curve fit for the outlines of one or more layers. Outline points next to
     transparency use ALPHA_TOL; vertices on the canvas edge or on a layer's own cut lines stay exactly
-    there (they are corners). Returns the fitted subpaths as (start, segments) and the layer of each."""
+    there (they are corners). Returns (fitted subpaths, layer of each, cluster group of each)."""
     xs = [t[0] for t in traced]
     ys = [t[1] for t in traced]
     counts = [np.diff(t[2]) for t in traced]
-    owner = np.concatenate([np.full(len(c), k) for k, c in enumerate(counts)] or [np.zeros(0, np.int64)])
+    groups_all = np.concatenate([t[3] for t in traced]) if traced else np.zeros(0, np.int64)
+    owner = np.concatenate([
+        np.full(len(c), k if layer_idx is None else layer_idx) for k, c in enumerate(counts)
+    ] or [np.zeros(0, np.int64)])
     counts_all = np.concatenate(counts) if counts else np.zeros(0, np.int64)
     if not counts_all.sum():
-        return [], []
+        return [], [], []
     x, y = np.concatenate(xs), np.concatenate(ys)
     off = np.concatenate(([0], np.cumsum(counts_all))).astype(np.int64)
-    x, y, off, owner = _compact(x, y, off, owner)
+    x, y, off, owner, groups_all = _compact(x, y, off, owner, groups_all)
 
     def pinned(x, y, off, owner):
         fixed = (x <= 0) | (x >= width) | (y <= 0) | (y >= height)
@@ -831,21 +946,25 @@ def _fit_layers(traced: list[tuple[np.ndarray, np.ndarray, np.ndarray]], params:
         return fixed
 
     x, y, off, soft = staircase_midline(x, y, off, params.step_max, params.edge_keep, pinned(x, y, off, owner))
-    x, y, off, owner, soft = _compact(x, y, off, owner, soft)
+    x, y, off, owner, groups_all, soft = _compact(x, y, off, owner, groups_all, soft)
     if params.decimate_passes:  # never next to transparency, where the outline has no slack left
         x, y, off, soft = decimate(x, y, off, DECIMATE_DELTA, params.vertex_corner_deg, params.decimate_passes,
                                    pinned(x, y, off, owner) | _near(x, y, near_clear), soft)
     reach = _per_vertex(x, y, near_clear, params.corner_dmax, min(params.corner_dmax, ALPHA_REACH))
     x, y, off, corner, tin, tout = find_corners(x, y, off, params, reach, pinned(x, y, off, owner), soft)
-    x, y, off, owner, corner, tin, tout = _compact(x, y, off, owner, corner, tin, tout)
+    x, y, off, owner, groups_all, corner, tin, tout = _compact(x, y, off, owner, groups_all, corner, tin, tout)
     tol = _per_vertex(x, y, near_clear, params.fit_tol, min(params.fit_tol, ALPHA_TOL))
     fitted = fit_closed(x, y, off, corner, tin, tout, tol)
-    pieces, layer_of = [], []
-    for piece, k in zip(fitted, owner.tolist()):
-        if piece is not None and len(piece[1]) >= 2:
-            pieces.append(piece)
-            layer_of.append(k)
-    return pieces, layer_of
+    pieces, layer_of, group_of = [], [], []
+    for piece, k, grp in zip(fitted, owner.tolist(), groups_all.tolist()):
+        if piece is not None:
+            segs = piece[1]
+            # Drop degenerate 2-segment all-line zero-area loops.
+            if len(segs) >= 3 or (len(segs) == 2 and any(s[0] == "C" for s in segs)):
+                pieces.append(piece)
+                layer_of.append(k)
+                group_of.append(grp)
+    return pieces, layer_of, group_of
 
 
 def _per_vertex(x, y, near_clear: np.ndarray | None, value: float, near_value: float) -> np.ndarray:
@@ -863,8 +982,8 @@ def _near(x, y, near_clear: np.ndarray | None) -> np.ndarray:
     return near_clear[np.clip(np.floor(y).astype(np.int64), 0, h - 1), np.clip(np.floor(x).astype(np.int64), 0, w - 1)]
 
 
-def _compact(x, y, off, owner, *extra):
-    """Drop polygons with fewer than three vertices or no area (and their vertices); keep the owners."""
+def _compact(x, y, off, owner, groups, *extra):
+    """Drop polygons with fewer than three vertices or no area (and their vertices); keep owners and cluster groups."""
     counts = np.diff(off)
     pid = np.repeat(np.arange(len(counts)), counts)
     area2 = np.zeros(len(counts))
@@ -875,7 +994,7 @@ def _compact(x, y, off, owner, *extra):
         area2 = np.bincount(pid, weights=x * y[nxt] - x[nxt] * y, minlength=len(counts))
     good = (counts >= 3) & (np.abs(area2) > 1e-9)
     if good.all():
-        return (x, y, off, owner) + extra
+        return (x, y, off, owner, groups) + extra
     sel = good[pid]
     noff = np.concatenate(([0], np.cumsum(counts[good]))).astype(np.int64)
-    return (x[sel], y[sel], noff, owner[good]) + tuple(e[sel] for e in extra)
+    return (x[sel], y[sel], noff, owner[good], groups[good]) + tuple(e[sel] for e in extra)

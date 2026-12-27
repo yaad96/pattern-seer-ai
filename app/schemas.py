@@ -324,6 +324,7 @@ class VectorAsset(BaseModel):
     anchors: int | None = None  # anchor points over all layers; None for raster and older exports
     eps_bytes: int = 0
     pdf_bytes: int = 0
+    tracer_version: int = 1  # bumped when vector tracing improves so stale cached EPS files regenerate once
 
 
 class PromptRecord(BaseModel):
