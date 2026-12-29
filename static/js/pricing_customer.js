@@ -53,7 +53,6 @@ function render(m) {
   const swapMonths = Math.max(1, Number(m.free_device_swap_months) || 3);
 
   const comboSets = m.job_3_panels > 0 ? Math.floor(m.combo_tokens / m.job_3_panels) : 0;
-  const comboPanels = approxPanels(m.combo_tokens, x.avgTokensPerPanel);
   const trialSets = m.job_3_panels > 0 ? Math.floor(m.trial_tokens / m.job_3_panels) : 0;
   const trialPanels = approxPanels(m.trial_tokens, x.avgTokensPerPanel);
   const month1ComboAfterCredit = Math.max(0, (Number(m.combo_price) || 0) - (Number(m.trial_price) || 0));
@@ -138,7 +137,6 @@ function render(m) {
       h('li', null, 'সরাসরি ', h('strong', null, 'Adobe Illustrator প্লাগ-ইন'), ' — ৫ মিনিটেই সেটআপ'),
       h('li', null, `এলোমেলো WhatsApp / Excel লিস্ট অটো-রিড (মাসে ${fmtInt(m.nnt_fair_reads, true)} বার পর্যন্ত)`),
       h('li', null, 'বাংলা ও ইংরেজি নাম্বার, নিজের ফন্ট/রং/লোগো অটুট রেখেই প্রিন্ট-রেডি AI, EPS ও PDF'),
-      h('li', null, `প্রতি ${fmtInt(swapMonths, true)} মাসে ১ বার ফ্রি কম্পিউটার পরিবর্তনের সুবিধা`),
       h('li', { class: 'is-off' }, `${fn.tool1_bn} এই প্যাকে নেই`)));
 
   const comboCard = h('article', { class: 'c-plan is-featured' },
@@ -159,7 +157,7 @@ function render(m) {
       h('li', null, h('strong', null, `${fn.tool2_bn} প্রো-এর সব সুবিধা`), ' — আনলিমিটেড টিম লেআউট'),
       h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} ${fn.tool1_bn} টোকেন / মাস`),
         (comboDelta > 0 ? ` — মাত্র ${fmtTaka(comboDelta, true)} বাড়িয়ে ` : ' ')
-        + `(${fmtInt(comboSets, true)}টি ফুল সেট বা প্রায় ${fmtInt(comboPanels, true)}টি প্যানেল)`),
+        + `(${fmtInt(comboSets, true)}টি ফুল সেট)`),
       h('li', null, 'ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ — এডিটেবল ভেক্টর EPS ও Raster EPS'),
       h('li', null, h('strong', null, 'নিজস্ব ব্র্যান্ডেড কাস্টমার পোর্টাল ফ্রি'), ' (আপনার শপের নাম ও লোগোসহ)'),
       m.combo_rollover > 0

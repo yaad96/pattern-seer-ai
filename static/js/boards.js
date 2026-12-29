@@ -106,7 +106,7 @@ export function createDocumentsTab() {
           key: 'tool2',
           titleEn: names.tool2_en,
           titleBn: names.tool2_bn,
-          summary: '6-page Bangla visual guide: Front/Back setup, sample style sync, player lists, size charts, box vs cut-out shapes, and 64" roll print files.',
+          summary: '7-page Bangla visual guide: Front/Back setup, sample style sync, player lists, size charts, box vs cut-out shapes, Smart Layout, and interactive Custom Layout.',
         })),
       h('p', { class: 'hint' }, 'Both manuals reflect your latest feature names automatically. Open a manual and click “PDF সেভ / প্রিন্ট করুন” at the top to save or share as an A4 PDF.'));
   }

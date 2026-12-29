@@ -2349,7 +2349,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @app.get("/manuals/{key}.pdf", include_in_schema=False)
     async def manual_pdf(key: str, download: bool = False) -> FileResponse:
-        """6-page A4 Bangla PDF user manuals for Customer, Partner, and Supreme dashboards."""
+        """7-page A4 Bangla PDF user manuals for Customer, Partner, and Supreme dashboards."""
         filename = MANUAL_PDF_FILES.get(key)
         if not filename:
             raise HTTPException(404, "Manual PDF not found.")
