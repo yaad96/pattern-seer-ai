@@ -3,7 +3,6 @@
    5-minute easy setup highlight, and live sync from /pricing-partner. */
 
 import {
-  computeMetrics,
   createFeatureNamesSync,
   createSyncBus,
   DEFAULT_FEATURE_NAMES,
@@ -36,13 +35,7 @@ function fmtBnRate(val) {
   return `৳${toBnDigits(r.toFixed(2).replace(/0$/, ''))}`;
 }
 
-function approxPanels(tokens, avgTk) {
-  if (!tokens || !avgTk || avgTk <= 0) return 0;
-  return Math.round(tokens / avgTk);
-}
-
 function render(m) {
-  const x = computeMetrics(m);
   const baseDevices = Math.max(1, Number(m.base_devices) || 2);
   const trialDevices = Math.max(1, Number(m.trial_devices) || 1);
   const extraPrice = Number(m.extra_device_price) || 1000;
@@ -50,11 +43,9 @@ function render(m) {
   const packPrice = Number(m.extra_device_pack_price) || 2500;
   const packTotalPcs = baseDevices + packQty;
   const packSavings = Math.max(0, extraPrice * packQty - packPrice);
-  const swapMonths = Math.max(1, Number(m.free_device_swap_months) || 3);
 
   const comboSets = m.job_3_panels > 0 ? Math.floor(m.combo_tokens / m.job_3_panels) : 0;
   const trialSets = m.job_3_panels > 0 ? Math.floor(m.trial_tokens / m.job_3_panels) : 0;
-  const trialPanels = approxPanels(m.trial_tokens, x.avgTokensPerPanel);
   const month1ComboAfterCredit = Math.max(0, (Number(m.combo_price) || 0) - (Number(m.trial_price) || 0));
   const month1NntAfterCredit = Math.max(0, (Number(m.nnt_price) || 0) - (Number(m.trial_price) || 0));
 
@@ -111,7 +102,7 @@ function render(m) {
       h('h2', null, `আগে নিজের কাজের ওপর যাচাই করে নিন — মাত্র ${fmtTaka(m.trial_price, true)}`),
       h('p', { class: 'c-trial-desc' },
         `পাচ্ছেন ${fmtInt(m.trial_tokens, true)} টোকেন`
-        + (trialSets > 0 ? ` (${fmtInt(trialSets, true)}টি ফুল জার্সি সেট বা প্রায় ${fmtInt(trialPanels, true)}টি প্যানেল)` : '')
+        + (trialSets > 0 ? ` (${fmtInt(trialSets, true)}টি ফুল জার্সি সেট)` : '')
         + ` এবং টানা ${fmtInt(m.trial_days, true)} দিন আনলিমিটেড ${fn.tool2_bn} ব্যবহারের সুযোগ।`)),
     h('div', { class: 'c-trial-price-box' },
       h('div', { class: 'c-trial-amount' }, fmtTaka(m.trial_price, true)),
@@ -156,8 +147,8 @@ function render(m) {
     h('ul', { class: 'c-plan-list' },
       h('li', null, h('strong', null, `${fn.tool2_bn} প্রো-এর সব সুবিধা`), ' — আনলিমিটেড টিম লেআউট'),
       h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} ${fn.tool1_bn} টোকেন / মাস`),
-        (comboDelta > 0 ? ` — মাত্র ${fmtTaka(comboDelta, true)} বাড়িয়ে ` : ' ')
-        + `(${fmtInt(comboSets, true)}টি ফুল সেট)`),
+        (comboDelta > 0 ? ` — মাত্র ${fmtTaka(comboDelta, true)} বাড়িয়ে` : '')
+        + (comboSets > 0 ? ` (${fmtInt(comboSets, true)}টি ফুল সেট)` : '')),
       h('li', null, 'ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ — এডিটেবল ভেক্টর EPS ও Raster EPS'),
       h('li', null, h('strong', null, 'নিজস্ব ব্র্যান্ডেড কাস্টমার পোর্টাল ফ্রি'), ' (আপনার শপের নাম ও লোগোসহ)'),
       m.combo_rollover > 0
@@ -187,9 +178,7 @@ function render(m) {
         h('div', { class: 'c-seat-desc' },
           packSavings > 0
             ? `একসাথে ${fmtInt(packQty, true)}টি অতিরিক্ত কম্পিউটার নিলে মাসে ${fmtTaka(packSavings, true)} সাশ্রয় — বড় প্রিন্ট ফ্যাক্টরির জন্য সেরা!`
-            : `মোট ${fmtInt(packTotalPcs, true)}টি ডিজাইনার কম্পিউটারের জন্য।`))),
-    h('p', { class: 'c-box-foot' },
-      `• কম্পিউটার নষ্ট হলে বা বদলাতে চাইলে প্রতি ${fmtInt(swapMonths, true)} মাসে ১ বার একদম ফ্রি কম্পিউটার পরিবর্তন করে দেওয়া হয়।`));
+            : `মোট ${fmtInt(packTotalPcs, true)}টি ডিজাইনার কম্পিউটারের জন্য।`))));
 
   // Per-job multi-panel discount (NO Design Message!)
   const jobsSection = h('section', { class: 'c-box' },
@@ -230,11 +219,10 @@ function render(m) {
     h('p', { class: 'c-box-sub' }, 'মাসের নির্ধারিত টোকেন শেষ হয়ে গেলে যেকোনো সময় বাড়তি টোকেন কিনতে পারবেন (মেয়াদ কখনো শেষ হয় না):'),
     h('div', { class: 'c-payg-grid' }, ...paygPacks.map((pk) => {
       const per100 = pk.tokens > 0 ? Math.round((pk.price / pk.tokens) * 100) : 0;
-      const estPanels = approxPanels(pk.tokens, x.avgTokensPerPanel);
       return h('div', { class: 'c-payg-card' },
         h('div', { class: 'c-payg-name' }, pk.name),
         h('div', { class: 'c-payg-price' }, fmtTaka(pk.price, true)),
-        h('div', { class: 'c-payg-meta' }, `${fmtInt(pk.tokens, true)} টোকেন (প্রায় ${fmtInt(estPanels, true)}টি প্যানেল)`),
+        h('div', { class: 'c-payg-meta' }, `${fmtInt(pk.tokens, true)} টোকেন`),
         h('div', { class: 'c-payg-sub' }, `প্রতি ১০০ টোকেন ${fmtTaka(per100, true)} · মেয়াদ শেষ হয় না`));
     })));
 
