@@ -180,6 +180,40 @@ export function jobsTable(jobs, { openChats, ids = false, client = false, onOpen
     byChat(jobs).map((g) => (isChat(g[0]) ? chatRows(g, openChats, client, onOpen) : h('tbody', null, jobRow(g[0], ids, client, onOpen))))));
 }
 
+/** Wrap a jobsTable() inside a bordered pane capped cleanly at `maxRows` visible top-level rows (default 5) with a
+ * sticky header. Automatically re-measures when the tab becomes visible, fonts load, or the window resizes, while
+ * ignoring expanded Design-chat detail rows so opening a chat scrolls inside the pane instead of expanding it. */
+export function jobsScrollBox(table, { maxRows = 5 } = {}) {
+  if (!table) return null;
+  const rows = [...table.querySelectorAll(':scope > tbody > tr:first-child')];
+  const scrollable = rows.length > maxRows;
+  const wrap = h('div', { class: ['dash-jobs-scroll', scrollable && 'is-scrollable'] }, table);
+  if (scrollable) {
+    const thead = table.querySelector(':scope > thead');
+    const fit = () => {
+      if (!wrap.isConnected) return;
+      const headH = thead && thead.getBoundingClientRect().height > 2 ? thead.getBoundingClientRect().height : 0;
+      let rowsH = 0;
+      for (let i = 0; i < maxRows; i += 1) {
+        const rect = rows[i].getBoundingClientRect();
+        if (rect.height <= 0) return;
+        rowsH += rect.height;
+        if (i < maxRows - 1) rowsH += parseFloat(getComputedStyle(rows[i]).marginBottom) || 0;
+      }
+      const cs = getComputedStyle(wrap);
+      const chromeY = (parseFloat(cs.borderTopWidth) || 0) + (parseFloat(cs.borderBottomWidth) || 0)
+        + (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+      wrap.style.maxHeight = `${Math.ceil(headH + rowsH + chromeY)}px`;
+    };
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(fit);
+      ro.observe(table);
+    }
+    requestAnimationFrame(fit);
+  }
+  return { el: wrap, rows: rows.length, scrollable };
+}
+
 /** The token prices, one pill per tier ("1 panel 40", "2 panels (same job) 70", "3 panels (full set) 100", "Back (copy of front) free"). */
 export function pricesParts(prices) {
   const keys = typeof prices.job_1_panel === 'number' ? PRICE_ORDER : ['front', 'back_picture', 'back_same', 'sleeve'];

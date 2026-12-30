@@ -16,7 +16,7 @@
  */
 import { api, newRequestId } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt, storage, DHAKA, dayIn, bothClocks } from './dom.js';
-import { jobsTable, pricesParts } from './tokenviews.js';
+import { jobsScrollBox, jobsTable, pricesParts } from './tokenviews.js';
 import { callout, closeDialog, confirmDialog, copyText, field, inputEl, labelTable, loadingRow, modal, segmented, setBusy, toast } from './ui.js';
 
 const HASH_CLIENT = /^#client=([a-z0-9]{1,32})$/;
@@ -1129,9 +1129,12 @@ export function startBoard(options) {
     const c = detail.client;
     const made = detail.jobs.filter((j) => !j.deleted).length;
     const k = costs ? costs.get(c.slug) || { cost: 0, tokens: 0 } : null;
-    const jobsBody = detail.jobs.length ? jobsTable(detail.jobs, { openChats, ids: true, onOpen: openJob }) : h('div', { class: 'empty' },
+    const jobsBox = detail.jobs.length ? jobsScrollBox(jobsTable(detail.jobs, { openChats, ids: true, onOpen: openJob }), { maxRows: 5 }) : null;
+    const jobsBody = jobsBox ? jobsBox.el : h('div', { class: 'empty' },
       h('p', { class: 'empty-title' }, 'No jobs in this period'),
       h('p', { class: 'empty-text' }, 'This client’s jobs appear here with the tokens each one used.'));
+    const jobsNote = [periodText(), jobsBox ? `${fmtInt(jobsBox.rows)} ${jobsBox.rows === 1 ? 'job' : 'jobs'}` : ''].filter(Boolean).join(' · ');
+    const jobsScrollPill = jobsBox && jobsBox.scrollable ? h('span', { class: 'dash-scroll-pill' }, 'Scroll \u2195') : null;
     replace(panel, offNote(), clientFilters(c.slug, { prospective: isProspect }),
       h('div', { class: 'cb-head' }, back, h('h3', { class: 'cb-name' }, c.name),
         c.prospective ? h('span', { class: 'badge badge-accent' }, 'Prospective client') : null,
@@ -1148,7 +1151,7 @@ export function startBoard(options) {
       trialCard(c, detail.trial),
       entryCard(c, detail.entry),
       devicesCard(c, detail.devices),
-      card('Jobs', jobsBody, { note: periodText(), bodyClass: 'dash-scroll' }),
+      card('Jobs', jobsBody, { note: jobsNote, actions: jobsScrollPill }),
       card('bKash payments', detail.payments.length ? paysTable(detail.payments, { withClient: false })
         : h('p', { class: 'hint' }, 'This client has sent no bKash payment yet.'),
       { note: 'Every payment this client sent, whatever happened to it.', bodyClass: 'dash-scroll' }),

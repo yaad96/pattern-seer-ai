@@ -129,6 +129,7 @@ const BN = new Map(Object.entries({
   'Token prices': 'টোকেনের দাম',
   'A panel that fails is free; making it again is charged only when it works.': 'কোনো প্যানেল ব্যর্থ হলে টোকেন কাটা হয় না; আবার বানালে, সফল হলে তখনই টোকেন কাটা হয়।',
   'Token use': 'টোকেন ব্যবহারের হিসাব',
+  'Scroll ↕': 'স্ক্রল করুন ↕',
   'No jobs yet': 'এখনো কোনো কাজ নেই',
   'Your jobs appear here with the tokens each one used.': 'আপনার কাজগুলো, প্রতিটিতে কত টোকেন লেগেছে সহ, এখানে দেখা যাবে।',
   'Payments and tokens added': 'পেমেন্ট ও টোকেন যোগের হিসাব',
@@ -1202,7 +1203,7 @@ const PATTERNS = [
   [/^OpenAI model '(.+)' was not found, or this API key cannot use it\.$/, "OpenAI মডেল '$1' পাওয়া যায়নি, অথবা এই API কী দিয়ে এটি ব্যবহার করা যায় না।"],
   [/^OpenAI rejected the request: (.*)$/, 'OpenAI অনুরোধটি গ্রহণ করেনি: $1'],
   [/^OpenAI API error (\d+): (.*)$/, 'OpenAI API ত্রুটি $1: $2'],
-  [/^(\d+) jobs?$/, '$1টি কাজ'],
+  [/^(\d[\d,]*) jobs?$/, '$1টি কাজ'],
   [/^(\d+) designs? ready\.$/, '$1টি ডিজাইন রেডি।'],
   [/^(\d+) messages?$/, '$1টি বার্তা'],
   [/^(\d+) minutes? ago$/, '$1 মিনিট আগে'],
@@ -1259,7 +1260,7 @@ const PATTERNS = [
   [/^(\d+) calls? of unknown cost$/, '$1টি কলের খরচ অজানা'],
   [/^Since (.+)$/, '$1 থেকে'],  // the site switch: when it was last switched
   // the Dashboard tab's counts
-  [/^(\d+) jobs?$/, '$1টি কাজ'],
+  [/^(\d[\d,]*) jobs?$/, '$1টি কাজ'],
   [/^(\d+) failed$/, '$1টি ব্যর্থ'],
   [/^(\d+) by the demo login$/, 'ডেমো লগইনে $1টি'],
   [/^(\d+) by (?:a client login|client logins)$/, 'ক্লায়েন্ট লগইনে $1টি'],

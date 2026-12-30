@@ -10,7 +10,7 @@
  */
 import { api, getConfig, newRequestId } from './api.js';
 import { h, icon, replace, fmtDateTime, fmtInt } from './dom.js';
-import { jobsTable, pricesParts } from './tokenviews.js';
+import { jobsScrollBox, jobsTable, pricesParts } from './tokenviews.js';
 import { onPurse, purse, refreshPurse } from './tokens.js';
 import { callout, closeDialog, copyText, field, inputEl, loadingRow, modal, setBusy, toast } from './ui.js';
 
@@ -341,6 +341,7 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
       replace(body, startGuideCard(), pluginCard(), manualsCard(), callout('info', 'Tokens are not in use.'));
       return;
     }
+    const jobsBox = (data.jobs || []).length ? jobsScrollBox(jobsTable(data.jobs, { openChats, onOpen }), { maxRows: 5 }) : null;
     replace(body,
       data.charged ? null : callout('info', 'Seen with the head admin login: these are this client’s tokens.'),
       h('div', { class: 'dash-tiles' },
@@ -359,8 +360,11 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
         h('div', { class: 'card-body' }, pricesParts(data.prices),
           h('p', { class: 'hint' }, 'A panel that fails is free; making it again is charged only when it works.'))),
       h('section', { class: 'card' },
-        h('div', { class: 'card-header' }, h('h3', { class: 'card-title' }, 'Token use')),
-        h('div', { class: 'card-body dash-scroll' }, jobsTable(data.jobs, { openChats, onOpen }) || h('div', { class: 'empty' },
+        h('div', { class: 'card-header' },
+          h('h3', { class: 'card-title' }, 'Token use'),
+          jobsBox ? h('span', { class: 'muted' }, `${fmtInt(jobsBox.rows)} ${jobsBox.rows === 1 ? 'job' : 'jobs'}`) : null,
+          jobsBox && jobsBox.scrollable ? [h('span', { class: 'spacer' }), h('span', { class: 'dash-scroll-pill' }, 'Scroll \u2195')] : null),
+        h('div', { class: 'card-body' }, jobsBox ? jobsBox.el : h('div', { class: 'empty' },
           h('p', { class: 'empty-title' }, 'No jobs yet'),
           h('p', { class: 'empty-text' }, 'Your jobs appear here with the tokens each one used.')))),
       h('section', { class: 'card' },

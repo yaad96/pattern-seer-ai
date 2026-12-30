@@ -920,6 +920,31 @@ dialog::backdrop { background: rgba(8, 11, 18, 0.55); }
 }
 .dash-days { display: flex; flex-direction: column; gap: 16px; }
 .dash-scroll { overflow-x: auto; }
+.dash-scroll-pill {
+  display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px;
+  background: var(--surface-2); border: 1px solid var(--border);
+  font-size: 11.5px; font-weight: 600; color: var(--text-2); white-space: nowrap;
+}
+.dash-jobs-scroll {
+  border: 1px solid var(--border); border-radius: var(--radius);
+  overflow-x: auto; overflow-y: hidden; background: var(--surface);
+}
+.dash-jobs-scroll.is-scrollable {
+  max-height: 360px; overflow-y: auto;
+}
+.dash-jobs-scroll.is-scrollable::-webkit-scrollbar { width: 7px; height: 7px; }
+.dash-jobs-scroll.is-scrollable::-webkit-scrollbar-track { background: transparent; }
+.dash-jobs-scroll.is-scrollable::-webkit-scrollbar-thumb {
+  background: var(--border-strong); border-radius: 999px;
+}
+.dash-jobs-scroll.is-scrollable::-webkit-scrollbar-thumb:hover { background: var(--text-3); }
+.dash-jobs-scroll .dash-table { border-collapse: separate; border-spacing: 0; }
+.dash-jobs-scroll .dash-table > thead > tr > th {
+  position: sticky; top: 0; z-index: 2;
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+  padding: 8px 9px;
+}
+.dash-jobs-scroll .dash-table > tbody:last-child > tr:last-child > td { border-bottom: 0; }
 .dash-table { width: 100%; border-collapse: collapse; font-size: 13px; }
 .dash-table th {
   text-align: left; font-size: 12px; font-weight: 600; color: var(--text-3); padding: 6px 8px;
@@ -1576,6 +1601,7 @@ a.token-chip:hover { border-color: var(--border-strong); color: var(--text); }
   [data-app="board"] .drawer-body { padding: 14px 14px 24px; }
 
   /* Table rows as labelled cards on phones */
+  [data-app="board"] .dash-jobs-scroll { padding: 8px; background: var(--surface-2); }
   [data-app="board"] .dash-table,
   [data-app="board"] .dash-table tbody { display: block; width: 100%; }
   [data-app="board"] .dash-table thead {
