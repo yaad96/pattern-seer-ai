@@ -259,6 +259,9 @@ function renderExpenseRows(focusIndex = -1) {
   replace(expenseRowsBox, ...nodes);
 }
 
+const tool1En = () => h('span', { class: 'tool-chip is-t1 is-sm' }, `“${fn.tool1_en}” Tool`);
+const tool2En = () => h('span', { class: 'tool-chip is-t2 is-sm' }, `“${fn.tool2_en}” Tool`);
+
 function buildLayout() {
   inputRefs.clear();
   const customerCard = h('div', { class: 'p-card' },
@@ -268,14 +271,14 @@ function buildLayout() {
 
     h('div', { class: 'p-section-label' }, 'Monthly Plans (2 Tiers · Policy 2 Machine-Locked)'),
     h('div', { class: 'p-fields cols-3' },
-      numField('nnt_price', `Tier 1: ${fn.tool2_en} Only`, { prefix: '৳', step: '100' }),
+      numField('nnt_price', ['Tier 1: ', tool2En(), ' Only'], { prefix: '৳', step: '100' }),
       numField('combo_price', 'Tier 2: Full Studio Combo (Both)', { prefix: '৳', step: '100' }),
       numField('base_devices', 'Included Locked PCs', { suffix: 'PCs', step: '1', min: '1', max: '20' })),
     h('div', { class: 'p-fields cols-4', style: 'margin-top:10px' },
       numField('combo_tokens', 'Combo Tokens/mo', { step: '100' }),
       numField('combo_rollover', 'Rollover Cap', { step: '50' }),
       numField('combo_extra_per_100', 'Combo Extra/100', { prefix: '৳', step: '5' }),
-      numField('nnt_fair_reads', `${fn.tool2_en} AI List Reads/mo`, { step: '50' })),
+      numField('nnt_fair_reads', [tool2En(), ' AI List Reads/mo'], { step: '50' })),
     bundleNoteEl,
 
     h('div', { class: 'p-section-label' }, 'Extra Locked-Computer Seats (Policy 2 Add-on)'),
@@ -290,12 +293,12 @@ function buildLayout() {
     h('div', { class: 'p-fields cols-4' },
       numField('trial_price', 'Trial Price', { prefix: '৳', step: '50' }),
       numField('trial_tokens', 'Trial Tokens', { step: '50' }),
-      numField('trial_days', `Trial ${fn.tool2_en} Days`, { suffix: 'days', min: '1' }),
+      numField('trial_days', ['Trial ', tool2En(), ' Days'], { suffix: 'days', min: '1' }),
       numField('trial_devices', 'Trial Locked PCs', { suffix: 'PC', min: '1', max: '10' })),
     checkField('trial_upgrade_credit', 'Upgrade hook: credit full trial price toward Month 1 if they upgrade to either monthly plan within trial days'),
     trialNoteEl,
 
-    h('div', { class: 'p-section-label' }, `Per-Job Multi-Panel Discount (${fn.tool1_en} Tokens)`),
+    h('div', { class: 'p-section-label' }, 'Per-Job Multi-Panel Discount (', tool1En(), ' Tokens)'),
     h('div', { class: 'p-fields cols-3' },
       numField('job_1_panel', '1 AI Panel', { suffix: 'tk', step: '5' }),
       numField('job_2_panels', '2 AI Panels', { suffix: 'tk', step: '5' }),
@@ -354,14 +357,14 @@ function buildLayout() {
       numField('fx_stress', 'FX Rate — Stress Test', { prefix: '৳', suffix: '/$', step: '1', min: '1' }),
       numField('ai_cost_panel_real', 'OpenAI / Panel — Real', { prefix: '$', step: '0.005' }),
       numField('ai_cost_panel_stress', 'OpenAI / Panel — Stress', { prefix: '$', step: '0.005' }),
-      numField('nnt_cost_real_bdt', `${fn.tool2_en} AI Cost / Cust — Real`, { prefix: '৳', step: '5' }),
-      numField('nnt_cost_stress_bdt', `${fn.tool2_en} AI Cost / Cust — Stress`, { prefix: '৳', step: '5' }),
+      numField('nnt_cost_real_bdt', [tool2En(), ' AI Cost / Cust — Real'], { prefix: '৳', step: '5' }),
+      numField('nnt_cost_stress_bdt', [tool2En(), ' AI Cost / Cust — Stress'], { prefix: '৳', step: '5' }),
       numField('fee_pct_real', 'Payment Fee — Real', { suffix: '%', step: '0.1', max: '50' }),
       numField('fee_pct_stress', 'Payment Fee — Stress', { suffix: '%', step: '0.05', max: '50' })),
     h('div', { class: 'p-section-label' }, 'Blended 2-Tier Mix & Extra Seat Attach (%)'),
     h('div', { class: 'p-fields cols-3' },
       numField('mix_combo_pct', 'Full Combo (Both)', { suffix: '%', step: '5', max: '100' }),
-      numField('mix_nnt_pct', `${fn.tool2_en} Only`, { suffix: '%', step: '5', max: '100' }),
+      numField('mix_nnt_pct', [tool2En(), ' Only'], { suffix: '%', step: '5', max: '100' }),
       numField('extra_seat_attach_pct', 'Extra PC Attach', { suffix: '%', step: '5', max: '200' })),
     mixNoteEl);
 
@@ -483,10 +486,10 @@ function renderCalculations() {
   const healthyCombo = x.comboEffectivePer100 >= 99.5 && x.comboMarginDeltaStress > 0;
   bundleNoteEl.className = `p-note-bar ${healthyCombo ? 'is-good' : 'is-warn'}`;
   replace(bundleNoteEl,
-    h('span', null, `Combo adds ${fmtTaka(x.comboIncrement)} over ${fn.tool2_en} Only for ${fmtInt(model.combo_tokens)} tokens = ৳${x.comboEffectivePer100.toFixed(0)} / 100 tokens`),
+    h('span', null, `Combo adds ${fmtTaka(x.comboIncrement)} over `, tool2En(), ` Only for ${fmtInt(model.combo_tokens)} tokens = ৳${x.comboEffectivePer100.toFixed(0)} / 100 tokens`),
     h('strong', null, healthyCombo
-      ? `Healthy: +${fmtTaka(x.comboMarginDeltaReal)} real / +${fmtTaka(x.comboMarginDeltaStress)} stress profit vs ${fn.tool2_en} Only`
-      : `Warning: below ৳100/100 floor or lower stress profit than ${fn.tool2_en} Only (${fmtTaka(x.comboMarginDeltaStress)})!`));
+      ? [`Healthy: +${fmtTaka(x.comboMarginDeltaReal)} real / +${fmtTaka(x.comboMarginDeltaStress)} stress profit vs `, tool2En(), ' Only']
+      : [`Warning: below ৳100/100 floor or lower stress profit than `, tool2En(), ` Only (${fmtTaka(x.comboMarginDeltaStress)})!`]));
 
   const packNormal = (Number(model.extra_device_price) || 0) * (Number(model.extra_device_pack_qty) || 3);
   const packSave = packNormal - (Number(model.extra_device_pack_price) || 0);
@@ -546,14 +549,14 @@ function renderCalculations() {
     highlight: n === 10 || n === 15,
   }));
   const nntRows = counts.map((n) => ({
-    label: `${n} ${fn.tool2_en} Only Customers${n === customN && ![5, 10, 15].includes(n) ? ' (Custom)' : ''}`,
+    label: [`${n} `, tool2En(), ` Only Customers${n === customN && ![5, 10, 15].includes(n) ? ' (Custom)' : ''}`],
     data: x.pnlFor(x.nntOnly, n),
     highlight: n === 10 || n === 15,
   }));
 
   const unitRows = [
-    [`Tier 1: ${fn.tool2_en} Only (${model.base_devices} locked PCs)`, x.nntOnly],
-    [`Tier 2: Full Studio Combo (${fn.tool1_en} + ${fn.tool2_en}, ${model.base_devices} PCs, ${fmtInt(model.combo_tokens)} tk)`, x.combo],
+    [['Tier 1: ', tool2En(), ` Only (${model.base_devices} locked PCs)`], x.nntOnly],
+    [['Tier 2: Full Studio Combo (', tool1En(), ' + ', tool2En(), `, ${model.base_devices} PCs, ${fmtInt(model.combo_tokens)} tk)`], x.combo],
     ['Add-on: +1 Extra Locked PC Seat', x.extraSeat],
     [`Blended Average Customer (+${model.extra_seat_attach_pct}% extra seats)`, x.blendedUnit],
   ].map(([name, u]) => h('tr', null,
@@ -577,7 +580,7 @@ function renderCalculations() {
           h('th', null, 'Plan / Add-on'),
           h('th', null, 'Monthly Price'),
           h('th', null, 'AI Cost (Real)'),
-          h('th', null, `${fn.tool2_en} AI (Real)`),
+          h('th', null, tool2En(), ' AI (Real)'),
           h('th', null, 'Fee (Real)'),
           h('th', null, 'Contribution (Real)'),
           h('th', null, 'Contribution (Stress)'),
@@ -587,19 +590,19 @@ function renderCalculations() {
   const expCount = ensureExpenses().length;
   replace(pnlSection,
     renderPnlTable(
-      `Realistic Blended P&L (${model.mix_combo_pct}% Combo · ${model.mix_nnt_pct}% ${fn.tool2_en} Only · +${model.extra_seat_attach_pct}% Extra PCs)`,
+      [`Realistic Blended P&L (${model.mix_combo_pct}% Combo · ${model.mix_nnt_pct}% `, tool2En(), ` Only · +${model.extra_seat_attach_pct}% Extra PCs)`],
       `Includes ${expCount} monthly fixed expense item${expCount === 1 ? '' : 's'} totaling ${fmtUsd(x.fixedUsd)}/mo`,
       blendedRows,
       true,
     ),
     renderPnlTable(
-      `All-Combo P&L (${fmtTaka(model.combo_price)}/mo · ${fmtInt(model.combo_tokens)} ${fn.tool1_en} tokens + Unlimited ${fn.tool2_en} · ${model.base_devices} PCs)`,
+      [`All-Combo P&L (${fmtTaka(model.combo_price)}/mo · ${fmtInt(model.combo_tokens)} `, tool1En(), ' tokens + Unlimited ', tool2En(), ` · ${model.base_devices} PCs)`],
       'Pure Tier 2 Combo base revenue (before extra PC seat upsells)',
       comboRows,
     ),
     renderPnlTable(
-      `All-${fn.tool2_en}-Only P&L (${fmtTaka(model.nnt_price)}/mo · Unlimited ${fn.tool2_en} · ${model.base_devices} PCs)`,
-      `Pure Tier 1 ${fn.tool2_en} Only base revenue (~98% gross margin before fixed costs)`,
+      ['All-', tool2En(), `-Only P&L (${fmtTaka(model.nnt_price)}/mo · Unlimited `, tool2En(), ` · ${model.base_devices} PCs)`],
+      ['Pure Tier 1 ', tool2En(), ' Only base revenue (~98% gross margin before fixed costs)'],
       nntRows,
     ),
     unitCard);

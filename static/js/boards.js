@@ -71,7 +71,7 @@ export function createDocumentsTab() {
   let names = { ...DEFAULT_FEATURE_NAMES };
   const el = h('div', { class: 'dash-body' });
 
-  function manualCard({ key, titleEn, titleBn, summary }) {
+  function manualCard({ key, chipCls, titleEn, titleBn, summary }) {
     const openLink = h('a', {
       class: 'btn btn-primary',
       href: `/manuals/${key}`,
@@ -86,11 +86,11 @@ export function createDocumentsTab() {
       class: 'btn',
       href: `/manuals/${key}?download=1`,
     }, icon('download'), 'Download HTML');
-    return card(`${titleEn} — User Manual`, [
+    return card([h('span', { class: ['tool-chip', chipCls, 'is-sm'] }, `“${titleEn}” Tool`), ' — User Manual'], [
       h('p', { class: 'hint' }, summary),
       h('div', { style: { display: 'flex', gap: '8px', 'flex-wrap': 'wrap', 'margin-top': '12px' } },
         openLink, pdfLink, dlLink),
-    ], { note: titleBn });
+    ], { note: h('span', { class: ['tool-chip', chipCls, 'is-sm'] }, `“${titleBn}” টুল`) });
   }
 
   function render() {
@@ -98,15 +98,17 @@ export function createDocumentsTab() {
       h('div', { class: 'settings-pair' },
         manualCard({
           key: 'tool1',
+          chipCls: 'is-t1',
           titleEn: names.tool1_en,
           titleBn: names.tool1_bn,
           summary: '7-page Bangla visual guide: photo upload, crop & rotate, half vs full sleeve, 2 generation modes with 5 real examples, and opening print-ready panels in Illustrator.',
         }),
         manualCard({
           key: 'tool2',
+          chipCls: 'is-t2',
           titleEn: names.tool2_en,
           titleBn: names.tool2_bn,
-          summary: '7-page Bangla visual guide: Front/Back setup, sample style sync, player lists, size charts, box vs cut-out shapes, Smart Layout, and interactive Custom Layout.',
+          summary: '7-page Bangla visual guide: Front/Back setup, 2-option Name & Number, player lists, size charts, box vs cut-out shapes, Smart Layout, and interactive Custom Layout.',
         })),
       h('p', { class: 'hint' }, 'Both manuals reflect your latest feature names automatically. Open a manual and click “PDF সেভ / প্রিন্ট করুন” at the top to save or share as an A4 PDF.'));
   }

@@ -287,12 +287,13 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
     const t1 = (typeof fn.tool1_bn === 'string' && fn.tool1_bn.trim()) || 'ছবি → HD প্যানেল';
     const t2 = (typeof fn.tool2_bn === 'string' && fn.tool2_bn.trim()) || 'প্যানেল → ফুল টিম প্রিন্ট';
 
-    const tileCard = ({ key, cls, ic, tag, title, desc, pdfName }) => h('div', { class: ['manual-tile', cls] },
+    const tileCard = ({ key, cls, chipCls, ic, tag, title, desc, pdfName }) => h('div', { class: ['manual-tile', cls] },
       h('div', { class: 'manual-tile-head' },
         h('span', { class: 'manual-tile-icon', 'aria-hidden': 'true' }, icon(ic)),
         h('div', { class: 'manual-tile-heading' },
           h('span', { class: 'manual-tile-tag' }, tag),
-          h('h4', { class: 'manual-tile-title', 'data-no-translate': '' }, title))),
+          h('h4', { class: 'manual-tile-title', 'data-no-translate': '' },
+            h('span', { class: ['tool-chip', chipCls] }, `“${title}” টুল`)))),
       h('p', { class: 'manual-tile-desc' }, desc),
       h('div', { class: 'manual-tile-actions' },
         h('a', {
@@ -316,6 +317,7 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
           tileCard({
             key: 'tool1',
             cls: 'is-tool1',
+            chipCls: 'is-t1',
             ic: 'sparkles',
             tag: 'Tool 1',
             title: t1,
@@ -325,6 +327,7 @@ export function initCustomerBoard(root, { client, onOpen = null }) {
           tileCard({
             key: 'tool2',
             cls: 'is-tool2',
+            chipCls: 'is-t2',
             ic: 'jersey',
             tag: 'Tool 2',
             title: t2,

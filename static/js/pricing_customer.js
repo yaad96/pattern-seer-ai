@@ -95,6 +95,9 @@ function render(m) {
       h('div', { class: 'c-setup-chip' }, '✓ নিজের ডিজাইনেই সরাসরি স্যাম্পল ও প্রিন্ট ফাইল'),
       h('div', { class: 'c-setup-chip' }, '✓ ১ ক্লিকে প্যানেল থেকেই নতুন আপডেট')));
 
+  const tool1 = (extra = '') => h('span', { class: `tool-chip is-t1${extra ? ` ${extra}` : ''}` }, `“${fn.tool1_bn}” টুল`);
+  const tool2 = (extra = '') => h('span', { class: `tool-chip is-t2${extra ? ` ${extra}` : ''}` }, `“${fn.tool2_bn}” টুল`);
+
   // Trial Spotlight
   const trialBox = h('section', { class: 'c-trial' },
     h('div', null,
@@ -103,37 +106,40 @@ function render(m) {
       h('p', { class: 'c-trial-desc' },
         `পাচ্ছেন ${fmtInt(m.trial_tokens, true)} টোকেন`
         + (trialSets > 0 ? ` (${fmtInt(trialSets, true)}টি ফুল জার্সি সেট)` : '')
-        + ` এবং টানা ${fmtInt(m.trial_days, true)} দিন আনলিমিটেড ${fn.tool2_bn} ব্যবহারের সুযোগ।`)),
+        + ` এবং টানা ${fmtInt(m.trial_days, true)} দিন আনলিমিটেড `,
+        tool2('is-sm'),
+        ' ব্যবহারের সুযোগ।')),
     h('div', { class: 'c-trial-price-box' },
       h('div', { class: 'c-trial-amount' }, fmtTaka(m.trial_price, true)),
-      h('div', { class: 'c-trial-once' }, `${fmtInt(m.trial_tokens, true)} টোকেন + ${fmtInt(m.trial_days, true)} দিন ${fn.tool2_bn}`)),
+      h('div', { class: 'c-trial-once' }, `${fmtInt(m.trial_tokens, true)} টোকেন + ${fmtInt(m.trial_days, true)} দিন `, tool2('is-sm'))),
     m.trial_upgrade_credit
       ? h('div', { class: 'c-trial-hook' },
         `★ স্পেশাল বোনাস: ${fmtInt(m.trial_days, true)} দিনের মধ্যে যেকোনো মাসিক প্যাকে আপগ্রেড করলে `
-        + `ট্রায়ালের ${fmtTaka(m.trial_price, true)} পুরোটা প্রথম মাসের বিলে অ্যাডজাস্ট হয়ে যাবে `
-        + `(${fn.tool2_bn} প্রো মাত্র ${fmtTaka(month1NntAfterCredit, true)} অথবা কম্বো মাত্র ${fmtTaka(month1ComboAfterCredit, true)})!`)
+        + `ট্রায়ালের ${fmtTaka(m.trial_price, true)} পুরোটা প্রথম মাসের বিলে অ্যাডজাস্ট হয়ে যাবে (`,
+        tool2('is-sm'),
+        ` প্রো মাত্র ${fmtTaka(month1NntAfterCredit, true)} অথবা কম্বো মাত্র ${fmtTaka(month1ComboAfterCredit, true)})!`)
       : null);
 
   // 2 Monthly Plans (Tier 1: Feature 2 Pro, Tier 2: Complete Studio Combo)
   const nntCard = h('article', { class: 'c-plan' },
-    h('span', { class: 'c-plan-badge' }, `শুধু ${fn.tool2_bn}`),
-    h('h3', null, `${fn.tool2_bn} প্রো`),
+    h('span', { class: 'c-plan-badge has-tool-chip' }, 'শুধু ', tool2('is-sm')),
+    h('h3', null, tool2(), ' প্রো'),
     h('p', { class: 'c-plan-sub' }, 'যাঁদের নিজস্ব ডিজাইনার আছে, কিন্তু প্রতি অর্ডারে নাম-নাম্বার ও সাইজ বসাতে অনেক সময় চলে যায়।'),
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.nnt_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস (ফিক্সড)')),
     h('div', { class: 'c-plan-device-pill' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
-      h('li', null, h('strong', null, `আনলিমিটেড ${fn.tool2_bn} ও সাইজ লেআউট`), ' — যত ইচ্ছা টিম অর্ডার'),
+      h('li', null, h('strong', null, 'আনলিমিটেড ', tool2('is-sm'), ' ও সাইজ লেআউট'), ' — যত ইচ্ছা টিম অর্ডার'),
       h('li', null, 'সরাসরি ', h('strong', null, 'Adobe Illustrator প্লাগ-ইন'), ' — ৫ মিনিটেই সেটআপ'),
       h('li', null, `এলোমেলো WhatsApp / Excel লিস্ট অটো-রিড (মাসে ${fmtInt(m.nnt_fair_reads, true)} বার পর্যন্ত)`),
       h('li', null, 'বাংলা ও ইংরেজি নাম্বার, নিজের ফন্ট/রং/লোগো অটুট রেখেই প্রিন্ট-রেডি AI, EPS ও PDF'),
-      h('li', { class: 'is-off' }, `${fn.tool1_bn} এই প্যাকে নেই`)));
+      h('li', { class: 'is-off' }, tool1('is-sm'), ' এই প্যাকে নেই')));
 
   const comboCard = h('article', { class: 'c-plan is-featured' },
     h('span', { class: 'c-plan-badge' }, '★ সবচেয়ে জনপ্রিয় · বেস্ট ভ্যালু'),
     h('h3', null, 'কমপ্লিট স্টুডিও কম্বো'),
-    h('p', { class: 'c-plan-sub' }, `${fn.tool1_bn} + ${fn.tool2_bn} একসাথে — পুরো জার্সি ফ্যাক্টরির ডিজাইন ও প্রোডাকশন সমাধান।`),
+    h('p', { class: 'c-plan-sub' }, tool1('is-sm'), ' + ', tool2('is-sm'), ' একসাথে — পুরো জার্সি ফ্যাক্টরির ডিজাইন ও প্রোডাকশন সমাধান।'),
     h('div', { class: 'c-plan-price' },
       h('span', { class: 'c-plan-amount' }, fmtTaka(m.combo_price, true)),
       h('span', { class: 'c-plan-per' }, '/ মাস')),
@@ -145,8 +151,8 @@ function render(m) {
       : null,
     h('div', { class: 'c-plan-device-pill is-accent' }, `🔒 ${fmtInt(baseDevices, true)}টি নির্ধারিত কম্পিউটার অন্তর্ভুক্ত`),
     h('ul', { class: 'c-plan-list' },
-      h('li', null, h('strong', null, `${fn.tool2_bn} প্রো-এর সব সুবিধা`), ' — আনলিমিটেড টিম লেআউট'),
-      h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} ${fn.tool1_bn} টোকেন / মাস`),
+      h('li', null, h('strong', null, tool2('is-sm'), ' প্রো-এর সব সুবিধা'), ' — আনলিমিটেড টিম লেআউট'),
+      h('li', null, h('strong', null, `${fmtInt(m.combo_tokens, true)} `, tool1('is-sm'), ' টোকেন / মাস'),
         (comboDelta > 0 ? ` — মাত্র ${fmtTaka(comboDelta, true)} বাড়িয়ে` : '')
         + (comboSets > 0 ? ` (${fmtInt(comboSets, true)}টি ফুল সেট)` : '')),
       h('li', null, 'ছবি থেকে প্রিন্ট-রেডি ফ্রন্ট, ব্যাক ও স্লিভ — এডিটেবল ভেক্টর EPS ও Raster EPS'),
@@ -182,7 +188,7 @@ function render(m) {
 
   // Per-job multi-panel discount (NO Design Message!)
   const jobsSection = h('section', { class: 'c-box' },
-    h('h2', null, `${fn.tool1_bn}: একসাথে বেশি প্যানেল বানালে খরচ আরও কম`),
+    h('h2', null, tool1(), ': একসাথে বেশি প্যানেল বানালে খরচ আরও কম'),
     h('p', { class: 'c-box-sub' },
       tkRate > 0
         ? `কম্বো প্যাকে ১ টোকেন = মাত্র ${fmtBnRate(tkRate)} — একই জবে ২টি বা ৩টি প্যানেল একসাথে বানালে প্রতিটি কাজের আসল খরচ দেখুন:`
