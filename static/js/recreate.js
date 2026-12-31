@@ -110,7 +110,7 @@ function createUploadSlot({ maxMb, dropTitle, addedText, decorate, onAccept, onC
 
 const WHOLE = { l: 0, t: 0, r: 1, b: 1, a: 0 }; // a: how far the box is turned, in degrees clockwise
 const MIN_CROP = 0.05; // RecreateOptions: the smallest crop side, as a fraction of the picture
-const TURN_MAX = 45; // RecreateOptions: how far a crop box may be turned, either way
+const TURN_MAX = 90; // RecreateOptions: how far a crop box may be turned, either way
 const CROP_PRESETS = [
   ['Whole picture', WHOLE],
   ['Left half', { l: 0, t: 0, r: 0.5, b: 1 }],

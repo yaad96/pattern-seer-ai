@@ -221,6 +221,8 @@ def test_panels_with_a_turned_crop_and_a_full_sleeve(client):
     assert (own_full_sleeve["aspect_ratio"], own_full_sleeve["width"], own_full_sleeve["height"]) == ("6:7", 24 * 300, 28 * 300)
     assert "Image 2" not in own_full_sleeve["prompt"]["user"]
 
+    # Standard own-sleeve half sleeves omit front_raw.png (no torso bleed, parallel generation). Uncropped own
+    # sleeves send only Image 1; cropped own sleeves also pass input_full_3.png as Image 2 context (and retry matches).
     r_own_half = client.post(
         "/api/recreate",
         files={
@@ -233,8 +235,78 @@ def test_panels_with_a_turned_crop_and_a_full_sleeve(client):
     own_half = wait_for(client, r_own_half.json()["job_id"])
     own_half_sleeve = next(v for v in own_half["variants"] if v["panel"] == "sleeve")
     assert (own_half_sleeve["aspect_ratio"], own_half_sleeve["width"], own_half_sleeve["height"]) == ("12:7", 24 * 300, 14 * 300)
-    assert "Image 2" in own_half_sleeve["prompt"]["user"]
+    assert "Image 2" not in own_half_sleeve["prompt"]["user"]
 
+    r_own_cropped = client.post(
+        "/api/recreate",
+        files={
+            "image": ("reference.png", jersey_png((400, 500)), "image/png"),
+            "sleeve_image": ("sleeve.png", jersey_png((400, 500)), "image/png"),
+        },
+        data={"options": json.dumps({
+            "mode": "panels", "resolution": "1K", "sleeve_length": "half",
+            "sleeve_crop": [0.6, 0.15, 0.95, 0.55], "sleeve_crop_angle": -65.0,
+        })},
+    )
+    assert r_own_cropped.status_code == 202, r_own_cropped.text
+    own_cropped = wait_for(client, r_own_cropped.json()["job_id"])
+    assert own_cropped["status"] == "succeeded" and own_cropped["options"]["sleeve_crop_angle"] == -65.0
+    assert client.get(f"/files/{own_cropped['id']}/input_full_3.png").status_code == 200
+    own_cropped_sleeve = next(v for v in own_cropped["variants"] if v["panel"] == "sleeve")
+    assert "Image 2" in own_cropped_sleeve["prompt"]["user"] and "Image 3" not in own_cropped_sleeve["prompt"]["user"]
+    assert "already produced" not in own_cropped_sleeve["prompt"]["user"] and "finished front panel" not in own_cropped_sleeve["prompt"]["user"]
+
+    # _retry_inputs on a cropped own-sleeve keeps the exact same inputs (input_3.png + input_full_3.png) and prompt.
+    import asyncio
+    from app.schemas import RecreateOptions
+
+    mgr = client.app.state.manager
+    saved_own = mgr.get(own_cropped["id"])
+    retry_imgs, retry_prompt = asyncio.run(
+        mgr._retry_inputs(saved_own, saved_own.variants[own_cropped_sleeve["index"] - 1], RecreateOptions.model_validate(saved_own.options))
+    )
+    assert [img.source for img in retry_imgs] == ["input_3.png", "input_full_3.png"]
+    assert retry_prompt.user == own_cropped_sleeve["prompt"]["user"]
+
+    # gradient_base cropped own half-sleeve keeps front_raw.png as Image 2 AND passes input_full_3.png as Image 3.
+    r_grad_cropped = client.post(
+        "/api/recreate",
+        files={
+            "image": ("reference.png", jersey_png((400, 500)), "image/png"),
+            "sleeve_image": ("sleeve.png", jersey_png((400, 500)), "image/png"),
+        },
+        data={"options": json.dumps({
+            "mode": "panels", "resolution": "1K", "sleeve_length": "half", "panel_style": "gradient_base",
+            "sleeve_crop": [0.6, 0.15, 0.95, 0.55], "sleeve_crop_angle": 75.0,
+        })},
+    )
+    assert r_grad_cropped.status_code == 202, r_grad_cropped.text
+    grad_cropped = wait_for(client, r_grad_cropped.json()["job_id"])
+    grad_sleeve = next(v for v in grad_cropped["variants"] if v["panel"] == "sleeve")
+    assert "Image 2" in grad_sleeve["prompt"]["user"] and "Image 3" in grad_sleeve["prompt"]["user"]
+    saved_grad = mgr.get(grad_cropped["id"])
+    grad_retry_imgs, grad_retry_prompt = asyncio.run(
+        mgr._retry_inputs(saved_grad, saved_grad.variants[grad_sleeve["index"] - 1], RecreateOptions.model_validate(saved_grad.options))
+    )
+    assert [img.source for img in grad_retry_imgs] == ["input_3.png", "front_raw.png", "input_full_3.png"]
+    assert grad_retry_prompt.user == grad_sleeve["prompt"]["user"]
+
+    # Sleeve-alone cropped job sends input_full.png as Image 2 context.
+    r_sleeve_only = recreate(client, {
+        "mode": "panels", "panels": ["sleeve"], "resolution": "1K",
+        "front_crop": [0.6, 0.15, 0.95, 0.55], "front_crop_angle": 85.0,
+    }, jersey_png((400, 500)))
+    assert r_sleeve_only.status_code == 202, r_sleeve_only.text
+    sleeve_only = wait_for(client, r_sleeve_only.json()["job_id"])
+    assert sleeve_only["status"] == "succeeded" and "Image 2" in sleeve_only["variants"][0]["prompt"]["user"]
+    saved_only = mgr.get(sleeve_only["id"])
+    only_retry_imgs, only_retry_prompt = asyncio.run(
+        mgr._retry_inputs(saved_only, saved_only.variants[0], RecreateOptions.model_validate(saved_only.options))
+    )
+    assert [img.source for img in only_retry_imgs] == ["input_1.png", "input_full.png"]
+    assert only_retry_prompt.user == sleeve_only["variants"][0]["prompt"]["user"]
+
+    # Uncropped whole-jersey half sleeves (no separate sleeve_image) still keep front_raw.png as Image 2.
     half = wait_for(client, recreate(client, {"mode": "panels", "resolution": "1K"}).json()["job_id"])
     sleeve = next(v for v in half["variants"] if v["panel"] == "sleeve")
     assert (sleeve["aspect_ratio"], sleeve["width"], sleeve["height"]) == ("12:7", 24 * 300, 14 * 300)  # as it always was
@@ -244,7 +316,8 @@ def test_panels_with_a_turned_crop_and_a_full_sleeve(client):
 @pytest.mark.parametrize(
     ("options", "status"),
     [("not json", 400), ("[1, 2]", 400), (json.dumps({"bogus": 1}), 422), (json.dumps({"mode": "nope"}), 422),
-     (json.dumps({"front_crop_angle": 60}), 422), (json.dumps({"sleeve_length": "long"}), 422)],
+     (json.dumps({"front_crop_angle": 100}), 422), (json.dumps({"sleeve_crop_angle": -95}), 422),
+     (json.dumps({"sleeve_length": "long"}), 422)],
 )
 def test_recreate_option_validation(client, options, status):
     r = client.post(

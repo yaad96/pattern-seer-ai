@@ -239,6 +239,8 @@ const BN = new Map(Object.entries({
   // Progress stages without the model's name (the customer page) and the stages of a panel set without the front.
   'Drawing the front panel': 'ফ্রন্ট প্যানেল বানানো হচ্ছে',
   'Drawing the front and back panels': 'ফ্রন্ট ও ব্যাক প্যানেল বানানো হচ্ছে',
+  'Drawing the front and sleeve panels': 'ফ্রন্ট ও স্লিভ প্যানেল বানানো হচ্ছে',
+  'Drawing the front, back and sleeve panels': 'ফ্রন্ট, ব্যাক ও স্লিভ প্যানেল বানানো হচ্ছে',
   'Drawing the back panel': 'ব্যাক প্যানেল বানানো হচ্ছে',
   'Drawing the sleeve panel': 'স্লিভ প্যানেল বানানো হচ্ছে',
   'Waiting': 'বানানো হবে',
@@ -1192,6 +1194,8 @@ const PATTERNS = [
   [/^Generating (\d+) variants? with (.+)$/, (_, n, model) => `${withModel(model)} দিয়ে ${n}টি ছবি তৈরি হচ্ছে`],
   [/^Drawing the front panel with (.+)$/, (_, model) => `${withModel(model)} দিয়ে ফ্রন্ট প্যানেল বানানো হচ্ছে`],
   [/^Drawing the front and back panels with (.+)$/, (_, model) => `${withModel(model)} দিয়ে ফ্রন্ট ও ব্যাক প্যানেল বানানো হচ্ছে`],
+  [/^Drawing the front and sleeve panels with (.+)$/, (_, model) => `${withModel(model)} দিয়ে ফ্রন্ট ও স্লিভ প্যানেল বানানো হচ্ছে`],
+  [/^Drawing the front, back and sleeve panels with (.+)$/, (_, model) => `${withModel(model)} দিয়ে ফ্রন্ট, ব্যাক ও স্লিভ প্যানেল বানানো হচ্ছে`],
   [/^Drawing the back panel with (.+)$/, (_, model) => `${withModel(model)} দিয়ে ব্যাক প্যানেল বানানো হচ্ছে`],
   [/^Drawing the sleeve panel with (.+)$/, (_, model) => `${withModel(model)} দিয়ে স্লিভ প্যানেল বানানো হচ্ছে`],
   [/^Generating variant (\d+) again$/, 'ছবি $1 আবার জেনারেট হচ্ছে'],

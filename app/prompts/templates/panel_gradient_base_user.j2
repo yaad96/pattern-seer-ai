@@ -1,6 +1,6 @@
 INTENDED USE: the {{ panel_name }} gradient base of the jersey as one full-bleed print block, {{ print_size[0] }} x {{ print_size[1] }} in.
 
-INPUT: Image 1 is the reference{% if has_front_reference %}; Image 2 is the finished {{ anchor_name }} to match{% endif %}.
+INPUT: Image 1 is the reference{% if has_front_reference %}; Image 2 is the finished {{ anchor_name }} to match{% endif %}{% if has_sleeve_context %}; Image {{ 3 if has_front_reference else 2 }} is the full uncropped reference for context{% endif %}.
 
 {% include "_ignore.j2" %}
 TASK: draw only the {{ panel_name }}'s smooth base colours, smooth gradients and subtle all-over tonal fabric texture, removing foreground stripes, colour-block panels, logos and text, filling the whole canvas edge to edge.

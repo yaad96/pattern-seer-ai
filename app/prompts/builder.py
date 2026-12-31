@@ -222,6 +222,7 @@ def build_panel_prompt(
     sleeve_back_picture: bool = False,
     anchor: str = "front",
     sleeve_picture: bool = False,
+    has_sleeve_context: bool = False,
 ) -> PromptPair:
     """Prompt for one production panel (a key of descriptors.PANEL_NAMES), a full-bleed rectangle.
 
@@ -229,6 +230,8 @@ def build_panel_prompt(
     `back_picture`: the back panel is drawn from the client's own back picture, sent as Image 1.
     `sleeve_back_picture`: the sleeve also gets that back picture, as the image after the front panel.
     `sleeve_picture`: Image 1 is the client's own picture of the sleeve (its box), not of the whole jersey.
+    `has_sleeve_context`: the full uncropped jersey photo is also passed as context (Image 2 without a finished body
+    anchor, or Image 3 with one) so background around a cropped sleeve is never mistaken for sleeve fabric.
     `has_front_reference`: Image 2 is a finished body panel to match: the front, or (`anchor` "back", a job without a
     front) the back.
     """
@@ -247,6 +250,7 @@ def build_panel_prompt(
         back_picture=back_picture,
         sleeve_back_picture=sleeve_back_picture,
         sleeve_picture=sleeve_picture,
+        has_sleeve_context=has_sleeve_context,
         has_front_reference=has_front_reference,
         removals=[label for flag, label in REMOVALS if getattr(opts, flag)],
         keeps=[label for flag, label in REMOVALS if not getattr(opts, flag)],
@@ -255,7 +259,7 @@ def build_panel_prompt(
         notes=clean_text(opts.notes, MAX_NOTES_CHARS),
         descriptor=descriptors.panel_line(
             opts, panel, aspect_ratio, visibility, has_front_reference=has_front_reference, back_picture=back_picture,
-            anchor=anchor,
+            anchor=anchor, sleeve_picture=sleeve_picture, has_sleeve_context=has_sleeve_context,
         ),
     )
     return PromptPair(system=_render(sys_tpl), user=user)

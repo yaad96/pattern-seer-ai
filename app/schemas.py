@@ -87,9 +87,9 @@ class RecreateOptions(BaseModel):
     # 2026-12-06): degrees clockwise as seen, 0 = upright. The picture is turned upright under the box before it
     # is cut (imaging.io.crop_turned), so the image model is given the jersey straight. An angle without a box
     # turns the whole picture.
-    front_crop_angle: float = Field(0.0, ge=-45, le=45)
-    back_crop_angle: float = Field(0.0, ge=-45, le=45)
-    sleeve_crop_angle: float = Field(0.0, ge=-45, le=45)
+    front_crop_angle: float = Field(0.0, ge=-90, le=90)
+    back_crop_angle: float = Field(0.0, ge=-90, le=90)
+    sleeve_crop_angle: float = Field(0.0, ge=-90, le=90)
     # panels: the sleeve block is a half sleeve, or a full sleeve from the armhole to the wrist with its cuff printed
     # (the owner, 2026-12-06). A full one is drawn whether the reference shows a long sleeve or a short one: a short
     # sleeve's design is then continued down the arm (descriptors.panel_print_in has the two sizes)

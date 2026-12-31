@@ -664,11 +664,16 @@ class JobManager:
                 self.store.write_file(job.id, "input_full.png", await asyncio.to_thread(imgio.to_png_bytes, full))
             if panels:
                 whole_reference = reference
-                if front_cut and opts.panels != ["sleeve"]:  # a sleeve asked for alone is drawn from its own box
+                sleeve_context: InputImage | None = None
+                if front_cut:
                     whole_input = await asyncio.to_thread(
                         imgio.prepare_model_input, full, max_long_edge=self.settings.model_input_long_edge
                     )
-                    whole_reference = InputImage(data=whole_input, mime_type=imgio.image_mime(whole_input), label="reference", source="input_full.png")
+                    full_ref = InputImage(data=whole_input, mime_type=imgio.image_mime(whole_input), label="reference", source="input_full.png")
+                    if opts.panels == ["sleeve"]:  # sleeve asked for alone from a box: keep full upload as context
+                        sleeve_context = full_ref
+                    else:
+                        whole_reference = full_ref
                 back_reference = None
                 if back_from_picture:
                     if opts.back_crop or opts.back_crop_angle:  # the back box; keep the full back upload as well (not a job input)
@@ -684,6 +689,12 @@ class JobManager:
                 if sleeve_image is not None and "sleeve" in opts.panels and len(opts.panels) > 1:
                     if opts.sleeve_crop or opts.sleeve_crop_angle:
                         self.store.write_file(job.id, "input_full_3.png", await asyncio.to_thread(imgio.to_png_bytes, sleeve_image))
+                        full_sleeve_input = await asyncio.to_thread(
+                            imgio.prepare_model_input, sleeve_image, max_long_edge=self.settings.model_input_long_edge
+                        )
+                        sleeve_context = InputImage(
+                            data=full_sleeve_input, mime_type=imgio.image_mime(full_sleeve_input), label="reference", source="input_full_3.png"
+                        )
                         sleeve_image = imgio.crop_turned(sleeve_image, opts.sleeve_crop, opts.sleeve_crop_angle)
                     self.store.write_file(job.id, "input_3.png", await asyncio.to_thread(imgio.to_png_bytes, sleeve_image))
                     job.inputs.append("input_3.png")
@@ -696,11 +707,15 @@ class JobManager:
                     variant.aspect_ratio = panel_ratio(panel, opts.sleeve_length)  # exact: 25:34 bodies, 12:7 sleeve (6:7 a full one)
                 first = job.variants[0]  # the front, or the first panel asked for; its prompt represents the job
                 job.aspect_ratio = first.aspect_ratio
-                first_prompt = self._panel_prompt(opts, first, has_front_reference=False, back_picture=first.panel == "back")
+                first_sleeve_cut = first.panel == "sleeve" and front_cut
+                first_prompt = self._panel_prompt(
+                    opts, first, has_front_reference=False, back_picture=first.panel == "back",
+                    sleeve_picture=first_sleeve_cut, has_sleeve_context=first_sleeve_cut and sleeve_context is not None,
+                )
                 job.prompt = PromptRecord(system=first_prompt.system, user=first_prompt.user)
                 self._remember(job)
                 self._save(job, "Queued")
-                self._spawn(job, self._run_panels(job, opts, resolved, reference, whole_reference, back_reference, sleeve_reference))
+                self._spawn(job, self._run_panels(job, opts, resolved, reference, whole_reference, back_reference, sleeve_reference, sleeve_context))
                 return job
             prompt = build_recreate_prompt(opts, aspect_ratio=resolved.aspect_ratio)
             job.prompt = PromptRecord(system=prompt.system, user=prompt.user)
@@ -912,20 +927,23 @@ class JobManager:
         whole_reference: InputImage,
         back_reference: InputImage | None,
         sleeve_reference: InputImage | None = None,
+        sleeve_context: InputImage | None = None,
     ) -> None:
         """The panels asked for (opts.panels). The front first (from the front crop, `reference`), with the AI
         reference check alongside. A back drawn from a picture (the client's back picture or, without the front, the
         reference itself) is drawn from that picture alone, at the same time as the front: given the front panel too,
-        the model copied the front instead (2026-11-02). Then the sleeve, which sees the whole picture, the finished
-        front panel (without the front: the back panel) and any back picture; a back without a picture is the front
-        mirrored or copied. A sleeve asked for alone is drawn from the client's picture only. With the client's own
-        sleeve picture (`sleeve_reference`, /customerep), a half sleeve is drawn from that picture and the finished
-        front (or back) panel. Any full sleeve (`sleeve_length == "full"`, cropped or uncropped) is drawn without the
-        finished front/back anchor (`Image 2`) because its 6:7 portrait canvas otherwise lets the front body bleed
-        onto the sleeve (2026-12-24); the reference check judges the sleeve picture when given and labels only the
-        sleeve."""
+        the model copied the front instead (2026-11-02). For the sleeve:
+        - A sleeve with its own picture (`sleeve_reference`, or a cropped sleeve asked for alone) omits the finished
+          front/back anchor (`front_raw.png`) on standard / `gradient_full` jobs and on all full sleeves, eliminating
+          torso-motif bleed and letting the sleeve run in parallel with Front/Back when no reference check is running;
+          when cropped, the uncropped upload (`sleeve_context`) is passed as background/attachment context only
+          (validated across 20 jerseys on 2026-12-31).
+        - Uncropped whole-jersey half sleeves (no `sleeve_reference`) and `gradient_base` half sleeves keep the
+          finished front/back anchor (`Image 2`) for colour and physical texture/scale matching.
+        - A full sleeve (`sleeve_length == "full"`) always omits the finished front/back anchor (2026-12-24)."""
         check: asyncio.Task[ReferenceAnalysis | None] | None = None
         back_task: asyncio.Task[None] | None = None
+        sleeve_task: asyncio.Task[None] | None = None
         try:
             job.status = JobStatus.RUNNING
             made = {v.panel: v for v in job.variants}
@@ -933,6 +951,14 @@ class JobManager:
             model = resolved.model.label
             if opts.reference_check and (front is not None or sleeve is not None):  # a back alone: nothing to label
                 check = self._start_reference_check(job, opts, resolved, sleeve_reference or whole_reference)
+            own_sleeve_pic = sleeve_reference is not None
+            sleeve_alone_cut = sleeve is not None and opts.panels == ["sleeve"] and sleeve_context is not None
+            sleeve_is_own = own_sleeve_pic or sleeve_alone_cut
+            use_sleeve_anchor = (
+                sleeve is not None
+                and opts.sleeve_length != "full"
+                and (not own_sleeve_pic or opts.panel_style == "gradient_base")
+            )
             back_picture = back_reference if back_reference is not None else (reference if front is None else None)
             if back is not None and back_picture is not None:
                 back_prompt = self._panel_prompt(opts, back, has_front_reference=False, back_picture=True)
@@ -940,23 +966,45 @@ class JobManager:
                     self._run_variant(job, back, resolved, back_prompt, [back_picture], opts.seed, opts.print_long_edge),
                     name=f"back-panel-{job.id}",
                 )
+            if sleeve is not None and not use_sleeve_anchor and check is None:
+                ctx = sleeve_context if sleeve_is_own else None
+                sleeve_images = [img for img in (
+                    (sleeve_reference if own_sleeve_pic else whole_reference),
+                    ctx,
+                    None if own_sleeve_pic else back_reference,
+                ) if img is not None]
+                sleeve_prompt = self._panel_prompt(
+                    opts, sleeve, has_front_reference=False, visibility=None,
+                    sleeve_back_picture=back_reference is not None and not own_sleeve_pic,
+                    anchor="front", sleeve_picture=sleeve_is_own, has_sleeve_context=ctx is not None,
+                )
+                sleeve_task = asyncio.create_task(
+                    self._run_variant(job, sleeve, resolved, sleeve_prompt, sleeve_images, opts.seed, opts.print_long_edge),
+                    name=f"sleeve-panel-{job.id}",
+                )
             anchor = None  # the finished body panel the sleeve is matched to
             if front is not None:
-                self._save(job, f"Drawing the front and back panels with {model}" if back_task else f"Drawing the front panel with {model}")
+                if back_task and sleeve_task:
+                    stage = f"Drawing the front, back and sleeve panels with {model}"
+                elif back_task:
+                    stage = f"Drawing the front and back panels with {model}"
+                elif sleeve_task:
+                    stage = f"Drawing the front and sleeve panels with {model}"
+                else:
+                    stage = f"Drawing the front panel with {model}"
+                self._save(job, stage)
                 prompt = self._panel_prompt(opts, front, has_front_reference=False)
                 await self._run_variant(job, front, resolved, prompt, [reference], opts.seed, opts.print_long_edge)
                 anchor = front
             elif back_task is not None:
-                self._save(job, f"Drawing the back panel with {model}")
-                if sleeve is not None and opts.sleeve_length != "full":
+                if use_sleeve_anchor:
+                    self._save(job, f"Drawing the back panel with {model}")
                     await back_task
                     anchor = back
-            # A full sleeve (24 x 28 in, 6:7 portrait) has nearly the same portrait proportions as the front body panel
-            # (25 x 34 in): passing the finished front as Image 2 makes the image model copy the front's centre layout
-            # or body gradient onto the sleeve (just as happened on backs on 2026-11-02). Omit Image 2 on all full
-            # sleeves (cropped or uncropped); half sleeves (12:7 landscape) keep Image 2 for colour and scale matching.
-            own_sleeve_pic = sleeve_reference is not None
-            use_sleeve_anchor = sleeve is not None and opts.sleeve_length != "full"
+                elif sleeve_task is not None:
+                    self._save(job, f"Drawing the back and sleeve panels with {model}")
+                else:
+                    self._save(job, f"Drawing the back panel with {model}")
             anchor_panel = None
             if use_sleeve_anchor and anchor is not None:
                 raw = self.store.read_file(job.id, anchor.raw) if anchor.status == "succeeded" and anchor.raw else None
@@ -982,29 +1030,40 @@ class JobManager:
 
             work: list[Awaitable[None]] = []
             if sleeve is not None:
-                own = own_sleeve_pic  # its own picture replaces the whole picture and the back picture
-                images = [img for img in ((sleeve_reference if own else whole_reference), anchor_panel,
-                                          None if own else back_reference) if img is not None]
-                prompt = self._panel_prompt(
-                    opts, sleeve, has_front_reference=anchor_panel is not None, visibility=visibility.get("sleeve"),
-                    sleeve_back_picture=back_reference is not None and not own,
-                    anchor=anchor.panel if anchor_panel else "front", sleeve_picture=own,
-                )
-                work.append(self._run_variant(job, sleeve, resolved, prompt, images, opts.seed, opts.print_long_edge))
+                if sleeve_task is not None:
+                    work.append(sleeve_task)
+                else:
+                    ctx = sleeve_context if sleeve_is_own else None
+                    images = [img for img in (
+                        (sleeve_reference if own_sleeve_pic else whole_reference),
+                        anchor_panel,
+                        ctx,
+                        None if own_sleeve_pic else back_reference,
+                    ) if img is not None]
+                    prompt = self._panel_prompt(
+                        opts, sleeve, has_front_reference=anchor_panel is not None, visibility=visibility.get("sleeve"),
+                        sleeve_back_picture=back_reference is not None and not own_sleeve_pic,
+                        anchor=anchor.panel if anchor_panel else "front", sleeve_picture=sleeve_is_own,
+                        has_sleeve_context=ctx is not None,
+                    )
+                    work.append(self._run_variant(job, sleeve, resolved, prompt, images, opts.seed, opts.print_long_edge))
             if back_task is not None:
                 work.append(back_task)
             elif back is not None:
                 work.append(self._derive_back(job, front, back, opts))
-            if sleeve is not None:
-                if back_task is not None and not back_task.done():
+            sleeve_pending = sleeve is not None and (sleeve_task is None or not sleeve_task.done())
+            back_pending = back_task is not None and not back_task.done()
+            back_derived = back is not None and back_task is None
+            if sleeve_pending:
+                if back_pending:
                     self._save(job, "Drawing the back and sleeve panels")
-                elif back is not None and back_task is None:
+                elif back_derived:
                     self._save(job, "Drawing the sleeve panel; the back is made from the front")
                 else:
                     self._save(job, f"Drawing the sleeve panel with {model}")
-            elif back_task is not None and not back_task.done():
+            elif back_pending:
                 self._save(job, f"Drawing the back panel with {model}")
-            elif back is not None and back_task is None:
+            elif back_derived:
                 self._save(job, "Making the back from the front")
             await _all_then_raise(work)  # every panel ends before the job does (2026-11-23 review A3-1)
             if back_task is not None and back.status == "succeeded":
@@ -1012,18 +1071,20 @@ class JobManager:
             self._finish(job)
             self._prepare_downloads(job)
         except asyncio.CancelledError:
-            await _stop(check, back_task)  # their calls are logged before the job is saved as failed
+            await _stop(check, back_task, sleeve_task)  # their calls are logged before the job is saved as failed
             self._fail(job, "Cancelled because the server is shutting down.")
             raise
         except Exception as exc:  # noqa: BLE001
             log.exception("panel job %s failed", job.id)
-            await _stop(check, back_task)
+            await _stop(check, back_task, sleeve_task)
             self._fail(job, f"Unexpected error: {exc}")
         finally:
             if check is not None:
                 check.cancel()  # no-op once finished; stops a check left running by an error
             if back_task is not None:
                 back_task.cancel()  # likewise for a back drawn alongside the front
+            if sleeve_task is not None:
+                sleeve_task.cancel()  # likewise for a sleeve drawn alongside the front
 
     def _start_reference_check(
         self, job: Job, opts: RecreateOptions, resolved: _Resolved, reference: InputImage
@@ -1098,6 +1159,7 @@ class JobManager:
         sleeve_back_picture: bool = False,
         anchor: str = "front",
         sleeve_picture: bool = False,
+        has_sleeve_context: bool = False,
     ) -> PromptPair:
         prompt = build_panel_prompt(
             opts,
@@ -1109,6 +1171,7 @@ class JobManager:
             sleeve_back_picture=sleeve_back_picture,
             anchor=anchor,
             sleeve_picture=sleeve_picture,
+            has_sleeve_context=has_sleeve_context,
         )
         variant.prompt = PromptRecord(system=prompt.system, user=prompt.user)
         return prompt
@@ -1645,28 +1708,35 @@ class JobManager:
             if picture is None:
                 raise JobError("The back picture of this job is missing on disk.", 404)
             return [picture], self._panel_prompt(opts, variant, has_front_reference=False, back_picture=True)
-        # the sleeve sees the whole upload (a sleeve asked for alone: the box the client drew), and the finished
-        # front panel, or, without the front, the back panel
+        # the sleeve mirrors _run_panels: own sleeve pictures omit the finished front/back anchor on standard /
+        # gradient_full jobs and pass the uncropped upload as background context when cropped
         own = "input_3.png" in job.inputs  # the client's own sleeve picture (its box)
+        sleeve_context: InputImage | None = None
         if own:
             whole = await stored("input_3.png", "sleeve_reference")
             if whole is None:
                 raise JobError("The sleeve picture of this job is missing on disk.", 404)
+            sleeve_context = await stored("input_full_3.png", "reference")
             back_ref = None
+        elif opts.panels == ["sleeve"]:
+            whole = reference
+            sleeve_context = await stored("input_full.png", "reference")
         else:
-            whole = reference if opts.panels == ["sleeve"] else await stored("input_full.png", "reference") or reference
+            whole = await stored("input_full.png", "reference") or reference
+        sleeve_is_own = own or (opts.panels == ["sleeve"] and sleeve_context is not None)
         anchor = next((v for v in job.variants if v.panel == ("front" if "front" in opts.panels else "back")), None)
         anchor_panel = None
-        use_sleeve_anchor = opts.sleeve_length != "full"
+        use_sleeve_anchor = opts.sleeve_length != "full" and (not own or opts.panel_style == "gradient_base")
         if use_sleeve_anchor and anchor is not None and anchor is not variant and anchor.status == "succeeded":
             anchor_panel = await stored(anchor.raw, "current_design")
         parts = job.reference_analysis.parts if job.reference_analysis else []
         visibility = next((p.visibility for p in parts if p.part == "sleeve"), None)
-        images = [img for img in (whole, anchor_panel, back_ref) if img is not None]
+        ctx = sleeve_context if sleeve_is_own else None
+        images = [img for img in (whole, anchor_panel, ctx, back_ref) if img is not None]
         prompt = self._panel_prompt(
             opts, variant, has_front_reference=anchor_panel is not None, visibility=visibility,
             sleeve_back_picture=back_ref is not None, anchor=anchor.panel if anchor_panel else "front",
-            sleeve_picture=own,
+            sleeve_picture=sleeve_is_own, has_sleeve_context=ctx is not None,
         )
         return images, prompt
 

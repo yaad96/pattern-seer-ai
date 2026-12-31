@@ -51,12 +51,16 @@ def panel_line(
     has_front_reference: bool = False,
     back_picture: bool = False,
     anchor: str = "front",
+    sleeve_picture: bool = False,
+    has_sleeve_context: bool = False,
 ) -> str:
     width, height = panel_print_in(panel, opts.sleeve_length)
     return _join([
         f"full-bleed {PANEL_NAMES[panel]} print block", f"{width} x {height} in",
         "gradient and tonal fabric base only" if opts.panel_style == "gradient_base" else "",
         VISIBILITY_WORDS[visibility] if visibility else "", f"matching the {anchor} panel" if has_front_reference else "",
+        "sleeve design from sleeve reference" if sleeve_picture and panel == "sleeve" else "",
+        "uncropped jersey context provided" if has_sleeve_context and panel == "sleeve" else "",
         *_removed(opts), aspect_ratio,
     ])
 
