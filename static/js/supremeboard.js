@@ -138,7 +138,7 @@ function renderHealth() {
   if (sh) {
     if (!sh.enabled) items.push(light('warn', 'Google Sheet', `not set up (${fmtInt(sh.pending)} rows kept here)`));
     else if (sh.last_error) items.push(light('bad', 'Google Sheet', `${fmtInt(sh.pending)} rows waiting`));
-    else if (sh.script !== sh.script_wanted) items.push(light('warn', 'Google Sheet', 'needs its new script (see Settings)'));
+    else if (typeof sh.script !== 'number' || sh.script < sh.script_wanted) items.push(light('warn', 'Google Sheet', 'needs its new script (see Settings)'));
     else items.push(light(sh.pending ? 'warn' : 'ok', 'Google Sheet', sh.pending ? `${fmtInt(sh.pending)} rows waiting` : 'up to date'));
   }
   for (const r of report.remote || []) { // the Mac, when it sends its Dashboard here
@@ -336,7 +336,7 @@ async function checkSheet(btn) {
     const status = await api.sheetCheck();
     if (report) report.sheet = status;
     if (status.last_error) toast(`The sheet did not answer as expected: ${status.last_error}`, { kind: 'error' });
-    else if (status.script === status.script_wanted) toast('The sheet runs the new script.', { kind: 'success' });
+    else if (typeof status.script === 'number' && status.script >= status.script_wanted) toast('The sheet runs the new script.', { kind: 'success' });
     else toast('The sheet answered, but still with the older script. In Apps Script, deploy a new version (step 3).', { kind: 'warning', timeout: 9000 });
     renderSheetLink();
     renderHealth();
@@ -359,7 +359,7 @@ function renderSheet() {
       `Not set up on this computer, so its rows are kept here (${fmtInt(sh.pending)} waiting). The sheet’s link and password go in the key file .google_sheet.`)));
     return;
   }
-  const current = sh.script === sh.script_wanted;
+  const current = typeof sh.script === 'number' && sh.script >= sh.script_wanted;
   const copyBtn = h('button', { type: 'button', class: 'btn btn-sm btn-primary' }, icon('copy'), 'Copy the script');
   copyBtn.addEventListener('click', () => copyScript(copyBtn));
   const checkBtn = h('button', { type: 'button', class: 'btn btn-sm' }, icon('refresh'), 'Check the sheet');
@@ -374,12 +374,14 @@ function renderSheet() {
     : h('p', null, h('strong', null, sh.pending ? `${fmtInt(sh.pending)} rows waiting` : 'Up to date'),
       sh.last_ok_at ? ` · last sent ${fmtDateTime(sh.last_ok_at)}` : '',
       sh.sheet_url ? [' · ', h('a', { href: sh.sheet_url, target: '_blank', rel: 'noopener' }, 'Open the Google Sheet')] : null);
+  const upgradeNote = sh.script === 2
+    ? ' Until then the Log and bKash tabs keep working as before, but the new Tokens transactions tab is not created yet. Update it once to create and backfill the Tokens tab:'
+    : ' Until then the log tab keeps working as before, but there is no bKash or Tokens tab, a bKash number can lose its first 0 there, and the Open the Google Sheet button stays hidden. Do it once:';
   replace(sheetBox, card('Google Sheet', [state,
     current
       ? h('details', { class: 'sheet-update' }, h('summary', null, `The sheet runs the current script (version ${sh.script}). Put it in again…`), steps)
-      : [callout('warning', h('strong', null, 'The sheet needs its new script.'),
-        ' Until then the log tab keeps working as before, but there is no bKash tab, a bKash number can lose its first 0 there, and the Open the Google Sheet button stays hidden. Do it once, before clients start paying:'), steps]],
-  { note: 'Every job, top-up and bKash payment is also written there.' }));
+      : [callout('warning', h('strong', null, 'The sheet needs its new script.'), upgradeNote), steps]],
+  { note: 'Every job, top-up, token transaction and bKash payment is also written there.' }));
 }
 
 function renderPrices() {

@@ -562,6 +562,11 @@ def test_naam_sheet_rows_and_custom_row_id(tmp_path):
     stored = json.loads((tmp_path / sheets.OUTBOX).read_text(encoding="utf-8").splitlines()[0])
     assert stored["Row ID"] == f"mac-naam-order-{web_order['id']}" and stored["Machine"] == "mac"
 
+    script = sheets.script_text("test-secret")
+    assert f"const VERSION = {sheets.SCRIPT_VERSION};" in script
+    assert "const TOKEN_TAB = 'Tokens';" in script and "function syncTokens(" in script
+    assert '"test-secret"' in script and "__SECRET__" not in script
+
 
 def test_token_prices_editable_and_persisted(tmp_path):
     import json

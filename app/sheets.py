@@ -192,10 +192,10 @@ def job_row(job, event: str, *, charged=(), balance_after: int | None = None, cu
 
 WHO = {"studio": "Head admin", "partner": "Partner"}  # the ledger keeps "studio" for the head admin
 # The events of a bKash payment (app/payments.py). The sheet's script (sheet_script.gs) copies the two checked ones
-# from the log tab to its "bKash" tab.
+# from the log tab to its "bKash" tab, and copies every token-moving row into its "Tokens" tab (since script v3).
 PAY_SENT, PAY_APPROVED, PAY_REJECTED = "bKash payment sent", "bKash payment approved", "bKash payment rejected"
 SCRIPT = Path(__file__).with_name("sheet_script.gs")  # the Apps Script, with a place for the secret
-SCRIPT_VERSION = 2  # what sheet_script.gs answers as "version"; a script from before 2026-11-24 answers none
+SCRIPT_VERSION = 3  # what sheet_script.gs answers as "version"; v2 added bKash tab, v3 adds Tokens transactions tab
 
 
 def script_text(secret: str) -> str:
